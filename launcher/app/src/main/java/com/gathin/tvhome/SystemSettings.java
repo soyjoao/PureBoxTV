@@ -65,8 +65,10 @@ final class SystemSettings {
     }
 
     /**
-     * The TV's display or picture settings. On Xiaomi sets, the AOSP DISPLAY_SETTINGS action resolves to
+     * The TV's display & sound settings. On Xiaomi sets, the AOSP DISPLAY_SETTINGS action resolves to
      * an empty stub in DroidTvSettings; prefer Xiaomi's own PictureActivity where installed.
+     * Note: LineageOS TwoPanelSettingsOverlay declares SoundActivity in its manifest without the class
+     * in its DEX (ClassNotFoundException), so we intentionally do not target SoundActivity directly.
      */
     static Intent displayIntent(Context context) {
         ComponentName xiaomi = new ComponentName("com.android.tv.settings",

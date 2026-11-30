@@ -149,6 +149,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private AppAdapter adapter;
     private RecyclerView grid;
+    private View topZone;
+    private View bottomZone;
+    private int gridDensity;
+    private int spotlightElements;
+    private float heroCoversCenterTx = 0f;
     private FrameLayout root;
     private WallpaperPlayer wallpaperPlayer;
     private GlassView glass;
@@ -187,16 +192,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private boolean heroShown;
 
     private View heroArtContainer;
+    private View topHeader;
     private ImageView heroArtNext;
     private int backdropDimToken = 0;
     private float backdropLoadAlpha = 1f;
     private float backdropScrollAlpha = 1f;
     private TextView heroBadge;
-    private TextView heroOverview;
+    private OverviewMarqueeView heroOverview;
     private View heroRemoveHint;
     private View heroActionPill;
     private TextView heroActionPrefix;
-    private View heroActionBadgeBox;
+    private android.widget.HorizontalScrollView heroActionBadgeBox;
     private TextView heroActionService;
     private GradientDrawable heroActionBadgeDrawable;
     private int actionMarqueeToken = 0;
@@ -522,72 +528,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private String clockFormat = "system";
     private java.util.Map<Integer, String> homeHoldAppKeys = java.util.Collections.emptyMap();
 
-    static void applyPerformanceMode(Context context) {
-        final Context appCtx = context.getApplicationContext();
-        final boolean enabled = appCtx.getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE)
-                .getBoolean(Config.PERFORMANCE_MODE_KEY, true);
-        new Thread(() -> {
-            try {
-                File dir = appCtx.getExternalFilesDir(null);
-                if (dir == null) dir = appCtx.getFilesDir();
-                File disabledFlag = new File(dir, "perf_mode_disabled");
-                if (enabled) {
-                    if (disabledFlag.exists()) disabledFlag.delete();
-                } else {
-                    try (java.io.FileOutputStream fos = new java.io.FileOutputStream(disabledFlag)) {
-                        fos.write('1');
-                    }
-                }
-                File scriptFile = new File(dir, "perf_apply.sh");
-                String script;
-                if (enabled) {
-                    script = "for c in /sys/devices/system/cpu/cpu0/cpufreq /sys/devices/system/cpu/cpu1/cpufreq /sys/devices/system/cpu/cpu2/cpufreq /sys/devices/system/cpu/cpu3/cpufreq; do\n"
-                            + "  if [ -d \"$c\" ]; then\n"
-                            + "    chmod 644 \"$c/scaling_governor\" \"$c/scaling_min_freq\" \"$c/scaling_max_freq\" 2>/dev/null\n"
-                            + "    echo performance > \"$c/scaling_governor\" 2>/dev/null\n"
-                            + "    echo 1296000 > \"$c/scaling_min_freq\" 2>/dev/null\n"
-                            + "    echo 1296000 > \"$c/scaling_max_freq\" 2>/dev/null\n"
-                            + "  fi\n"
-                            + "done\n"
-                            + "if [ -d /sys/class/devfreq/gpu ]; then\n"
-                            + "  echo 600000000 > /sys/class/devfreq/gpu/min_freq 2>/dev/null\n"
-                            + "  echo 600000000 > /sys/class/devfreq/gpu/max_freq 2>/dev/null\n"
-                            + "fi\n"
-                            + "echo 40 > /proc/sys/vm/swappiness 2>/dev/null\n"
-                            + "echo 50 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null\n"
-                            + "echo 15 > /proc/sys/vm/dirty_ratio 2>/dev/null\n"
-                            + "echo 5 > /proc/sys/vm/dirty_background_ratio 2>/dev/null\n";
-                } else {
-                    script = "for c in /sys/devices/system/cpu/cpu0/cpufreq /sys/devices/system/cpu/cpu1/cpufreq /sys/devices/system/cpu/cpu2/cpufreq /sys/devices/system/cpu/cpu3/cpufreq; do\n"
-                            + "  if [ -d \"$c\" ]; then\n"
-                            + "    chmod 644 \"$c/scaling_governor\" \"$c/scaling_min_freq\" \"$c/scaling_max_freq\" 2>/dev/null\n"
-                            + "    echo interactive > \"$c/scaling_governor\" 2>/dev/null\n"
-                            + "    echo 480000 > \"$c/scaling_min_freq\" 2>/dev/null\n"
-                            + "    echo 1296000 > \"$c/scaling_max_freq\" 2>/dev/null\n"
-                            + "  fi\n"
-                            + "done\n"
-                            + "if [ -d /sys/class/devfreq/gpu ]; then\n"
-                            + "  echo 0 > /sys/class/devfreq/gpu/min_freq 2>/dev/null\n"
-                            + "  echo 600000000 > /sys/class/devfreq/gpu/max_freq 2>/dev/null\n"
-                            + "fi\n"
-                            + "echo 60 > /proc/sys/vm/swappiness 2>/dev/null\n"
-                            + "echo 100 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null\n";
-                }
-                try (java.io.FileOutputStream fos = new java.io.FileOutputStream(scriptFile)) {
-                    fos.write(script.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
-                Process p = Runtime.getRuntime().exec(new String[]{"su", "-c", "sh " + scriptFile.getAbsolutePath()});
-                p.waitFor();
-            } catch (Exception ignored) {
-            }
-        }, "perf-mode").start();
-    }
-
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
-        applyPerformanceMode(this);
         density = getResources().getDisplayMetrics().density;
         // config.xml, overlaid by config.json from a pushed theme (see Config and tools/theme.sh).
         Config cfg = Config.load(this);
@@ -611,6 +555,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         reducedMotion = cfg.reducedMotion;
         dockRow = cfg.dockRow;
         singleRow = cfg.singleRow;
+        gridDensity = cfg.gridDensity;
+        spotlightElements = cfg.spotlightElements;
         focusOvershoot = cfg.focusOvershoot;
         festival = cfg.festival;
         festive = festival.active(LocalDate.now());
@@ -687,6 +633,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             gridDimOverlay.setAlpha(0f);
         }
         heroArtContainer = findViewById(R.id.heroArtContainer);
+        topHeader = findViewById(R.id.topHeader);
         heroArt = findViewById(R.id.heroArt);
         heroArtNext = findViewById(R.id.heroArtNext);
         heroBadge = findViewById(R.id.heroBadge);
@@ -792,6 +739,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         hiddenApps = new HashSet<>(cfg.hiddenApps);
         libraryExcludedApps = new HashSet<>(cfg.libraryExcludedApps);
 
+        bottomZone = findViewById(R.id.bottomZone);
         grid = findViewById(R.id.grid);
         rtlAppGrid = getResources().getBoolean(R.bool.rtl_app_grid);
         // Mirror only the app grid; the header and other locales keep their own layouts.
@@ -874,59 +822,94 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     AnimationUtils.loadAnimation(this, R.anim.tile_enter), 0.06f));
         }
         adapter = new AppAdapter(this, this, COLUMNS, cfg);
+        if (dockRow && bottomZone != null) {
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            int estInner = Math.max(0, dm.widthPixels - Math.round((84 + 20) * density));
+            int estTileW = AppAdapter.tileWidthForBottomZone(estInner, dm.heightPixels, COLUMNS, gridDensity, density);
+            int estH = AppAdapter.bottomZoneHeightPx(estTileW, gridDensity, density);
+            LinearLayout.LayoutParams bLp = (LinearLayout.LayoutParams) bottomZone.getLayoutParams();
+            bLp.height = estH;
+            bLp.weight = 0f;
+            bottomZone.setLayoutParams(bLp);
+        }
         dockApps = cfg.dockApps;
         fillDockLeavesSlots = !cfg.fillDock;
         Order savedOrder = Order.load(Order.file(this));
         adapter.setSavedOrder(Order.ranks(savedOrder, dockApps), Order.docked(savedOrder, dockApps));
         grid.setAdapter(adapter);
 
-        // tvOS layout: push the dock row towards the bottom of the screen, leaving room for
-        // rows_below_dock grid rows under it; the rest of the grid stays below until you press Down.
-        int rowsBelowDock = cfg.rowsBelowDock;
-        grid.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int h = b - t;
-            // Item height follows the tile size, which follows the columns and the rows that must fit (AppAdapter.tileWidthPx).
-            int inner = (r - l) - grid.getPaddingLeft() - grid.getPaddingRight();
-            int tileW = AppAdapter.tileWidthPx(inner, h, COLUMNS, rowsBelowDock, cfg.dockTitle, cfg.dockRow, density);
-            int itemH = AppAdapter.itemHeightPx(AppAdapter.tileHeightPx(tileW), density);
-            int dockRow = itemH + (int) (AppAdapter.DOCK_EXTRA_DP * density);   // item height plus DockDecoration offsets
-            int gridRows = itemH * rowsBelowDock;
-            // Keep the hero below the header when the library is enabled on a short screen,
-            // even when the theme requests an extra visible row below the dock.
-            int shelfClearance = cfg.appLibrary ? hero.getMeasuredHeight() + (int) (40 * density) : 0;
-            int want = Math.max(shelfClearance, h - dockRow - gridRows - (int) (AppAdapter.BOTTOM_ROOM_DP * density));
-            // Where the rows cannot fit even at the smallest tile (3 rows with the title on), the title keeps its
-            // room above the dock and the last rows run off the bottom instead of the title drawing over the clock.
-            if (MainActivity.this.dockRow && cfg.dockTitle && rowsBelowDock > 0) want = Math.max(want, (int) (AppAdapter.TITLE_ROOM_DP * density));
-            // No dock to push down: the grid starts at the top, with room for the first row's zoom and glass.
-            if (!MainActivity.this.dockRow) want = (int) (AppAdapter.TOP_ROOM_DP * density);
-            // A single row never shows the names under its tiles (the title above the row names the app), so the
-            // 7dp gap and 22dp label item_app.xml keeps for them would only lift the row: sit it that much lower.
-            if (singleRow && !cfg.alwaysShowNames) want += (int) (29 * density);
-            if (grid.getPaddingTop() != want) {
-                grid.setPadding(grid.getPaddingLeft(), want, grid.getPaddingRight(), grid.getPaddingBottom());
-                // A vertical grid parks the dock on the new padding line by scrolling (onTileFocused); a sideways
-                // row cannot scroll vertically, and the layout request made from inside this layout pass is
-                // dropped, so lay the row out again on the next frame. The glass and the title were placed for the
-                // old position, so fit them again once it has moved.
-                if (singleRow) grid.post(() -> {
-                    grid.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
-                        @Override
-                        public void onGlobalLayout() {
-                            grid.getViewTreeObserver().removeOnGlobalLayoutListener(this);
-                            int pos = Math.max(0, Math.min(lastFocused, adapter.appCount() - 1));
-                            RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
-                            View card = vh == null ? null : vh.itemView.findViewById(R.id.card);
-                            if (card != null && card.isFocused()) onTileFocused(pos, card);
-                        }
-                    });
-                    grid.requestLayout();
-                });
+        // Responsive two-zone Home sizing: Bottom Zone frames exactly (gridDensity + 1) full rows
+        // (1=Comfortable, 2=Compact, 3=Dense) with zero bottom clipping and zero next-row peeking,
+        // while Top Zone (weight=1) holds Header + bottom-anchored Spotlight above it.
+        topZone = findViewById(R.id.topZone);
+        View.OnLayoutChangeListener homeZoneLayoutListener = (v, l, t, r, b, ol, ot, or, ob) -> {
+            int viewportH = root.getHeight();
+            int gridW = grid.getWidth();
+            if (viewportH <= 0 || gridW <= 0) return;
+            adapter.setViewportHeightPx(viewportH);
+            if (bottomZone == null) return;
+            LinearLayout.LayoutParams bLp = (LinearLayout.LayoutParams) bottomZone.getLayoutParams();
+            if (!MainActivity.this.dockRow) {
+                if (topZone != null) {
+                    LinearLayout.LayoutParams tLp = (LinearLayout.LayoutParams) topZone.getLayoutParams();
+                    if (tLp.height != ViewGroup.LayoutParams.WRAP_CONTENT || tLp.weight != 0f) {
+                        tLp.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+                        tLp.weight = 0f;
+                        topZone.setLayoutParams(tLp);
+                    }
+                }
+                if (bLp.height != 0 || bLp.weight != 1f) {
+                    bLp.height = 0;
+                    bLp.weight = 1f;
+                    bottomZone.setLayoutParams(bLp);
+                }
+                int topPad = Math.round(AppAdapter.TOP_ROOM_DP * density);
+                if (grid.getPaddingTop() != topPad) {
+                    grid.setPadding(grid.getPaddingLeft(), topPad, grid.getPaddingRight(), grid.getPaddingBottom());
+                }
+                grid.post(this::refitGlass);
+                return;
             }
-            // Cold start or column count > 4: the first focus can run before the grid has its final width or
-            // padding, leaving the glass at the XML design size until a key is pressed.
+            int inner = gridW - grid.getPaddingLeft() - grid.getPaddingRight();
+            int tileW = AppAdapter.tileWidthForBottomZone(inner, viewportH, COLUMNS, gridDensity, density);
+            alignHeroToDockMargin(gridW, tileW);
+            int wantH = AppAdapter.bottomZoneHeightPx(tileW, gridDensity, density);
+            int topPad = Math.round(AppAdapter.BOTTOM_ZONE_TOP_PAD_DP * density);
+            int bottomPad = Math.round(AppAdapter.BOTTOM_ZONE_BOTTOM_SAFE_DP * density);
+            if (grid.getPaddingTop() != topPad || grid.getPaddingBottom() != bottomPad) {
+                grid.setPadding(grid.getPaddingLeft(), topPad, grid.getPaddingRight(), bottomPad);
+            }
+            if (bLp.height != wantH || bLp.weight != 0f) {
+                bLp.height = wantH;
+                bLp.weight = 0f;
+                bottomZone.setLayoutParams(bLp);
+                if (!singleRow) {
+                    grid.post(() -> {
+                        if (lastFocused < COLUMNS && grid.getLayoutManager() instanceof GridLayoutManager) {
+                            ((GridLayoutManager) grid.getLayoutManager()).scrollToPositionWithOffset(0, 0);
+                        }
+                        refitGlass();
+                    });
+                } else {
+                    grid.post(() -> {
+                        grid.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+                            @Override
+                            public void onGlobalLayout() {
+                                grid.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                                int pos = Math.max(0, Math.min(lastFocused, adapter.appCount() - 1));
+                                RecyclerView.ViewHolder vh = grid.findViewHolderForAdapterPosition(pos);
+                                View card = vh == null ? null : vh.itemView.findViewById(R.id.card);
+                                if (card != null && card.isFocused()) onTileFocused(pos, card);
+                            }
+                        });
+                        grid.requestLayout();
+                    });
+                }
+            }
             grid.post(this::refitGlass);
-        });
+        };
+        root.addOnLayoutChangeListener(homeZoneLayoutListener);
+        grid.addOnLayoutChangeListener(homeZoneLayoutListener);
 
         // Keep the glass glued to its tile while the grid scrolls, and progressively dim backdrop with scroll depth.
         grid.addOnScrollListener(new RecyclerView.OnScrollListener() {
@@ -2127,9 +2110,34 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             // Below the dock (or in a plain grid) the glow follows the tile without the big name; letting it
             // fade out left the grid on plain black.
             showGlowOnly(position);
-            // Scroll just enough so the whole glass (not only the tile) is visible.
-            revealRect.set(0, -(int) pad * 2, item.getWidth(), item.getHeight() + (int) pad);
-            grid.requestChildRectangleOnScreen(item, revealRect, reducedMotion);
+            if (dockRow && !singleRow && gridDensity == Config.GRID_DENSITY_DENSE) {
+                // Dense mode (3 visible rows): snap full rows so the Dock is never half-clipped.
+                // Row 1 (2nd row) keeps Dock + Row 2 + Row 3 visible; Row 2+ (3rd row onward) scrolls
+                // the Dock completely off-screen to frame [row-1, row, row+1] cleanly.
+                int row = position / COLUMNS;
+                int dy = 0;
+                if (row <= 1) {
+                    dy = -grid.computeVerticalScrollOffset();
+                } else {
+                    boolean hasRowBelow = (row + 1) * COLUMNS < adapter.getItemCount();
+                    if (hasRowBelow) {
+                        int targetTop = grid.getPaddingTop() + item.getHeight();
+                        dy = item.getTop() - targetTop;
+                    } else if (item.getBottom() > grid.getHeight()) {
+                        dy = item.getBottom() - (grid.getHeight() - grid.getPaddingBottom());
+                    } else if (item.getTop() < grid.getPaddingTop()) {
+                        dy = item.getTop() - grid.getPaddingTop();
+                    }
+                }
+                if (Math.abs(dy) > 2) {
+                    if (!animations || reducedMotion) grid.scrollBy(0, dy);
+                    else grid.smoothScrollBy(0, dy);
+                }
+            } else {
+                // Scroll just enough so the whole item is visible (without nudging a row that already fits).
+                revealRect.set(0, 0, item.getWidth(), item.getHeight());
+                grid.requestChildRectangleOnScreen(item, revealRect, reducedMotion);
+            }
         }
     }
 
@@ -2164,6 +2172,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         int color = adapter.ambientColorAt(position);
         adjustHeroY();
         hero.setTranslationX(0f);
+        if (spotlightElements == Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY && !spotlightFocused) {
+            updateCoversOnlyCentering();
+        }
         hero.setAlpha(1f);
         if (ambientGlow) {
             setAmbient(color);
@@ -2172,29 +2183,61 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         heroShown = true;
     }
 
-    private final Runnable adjustHeroYRunnable = () -> {
-        if (hero == null) return;
-        float dockTop = lastDockTopInRoot;
-        if (dockTop <= 0 && grid != null && grid.getChildCount() > 0) {
-            View first = grid.getChildAt(0);
-            View card = first != null ? first.findViewById(R.id.card) : null;
-            if (card != null && card.getHeight() > 0) {
-                tileRect.set(0, 0, card.getWidth(), card.getHeight());
-                root.offsetDescendantRectToMyCoords(card, tileRect);
-                dockTop = tileRect.top;
-                lastDockTopInRoot = dockTop;
+    /** Aligns Spotlight hero & carousel dots horizontally with the left edge of the Dock band for any column count (4-7). */
+    private void alignHeroToDockMargin(int gridW, int tileW) {
+        if (hero == null || grid == null || COLUMNS <= 0) return;
+        int inner = gridW - grid.getPaddingLeft() - grid.getPaddingRight();
+        if (inner <= 0) return;
+        float cellW = inner / (float) COLUMNS;
+        float cardLeft = grid.getPaddingLeft() + Math.max(0f, (cellW - tileW) / 2f);
+        float sidePad = 16f * density;
+        float side = Math.max(0f, Math.min(sidePad, cardLeft - density));
+        float dockLeft = Math.max(0f, cardLeft - side);
+        int wantStart = Math.max(0, Math.round(dockLeft - hero.getPaddingStart()));
+        ViewGroup.LayoutParams rawLp = hero.getLayoutParams();
+        if (rawLp instanceof RelativeLayout.LayoutParams) {
+            RelativeLayout.LayoutParams lp = (RelativeLayout.LayoutParams) rawLp;
+            if (lp.getMarginStart() != wantStart) {
+                lp.setMarginStart(wantStart);
+                hero.setLayoutParams(lp);
             }
         }
-        if (dockTop <= 0) return;
-        float gapDp = 32f;
-        float y = dockTop - gapDp * density - hero.getHeight();
-        hero.setY(y);
-    };
+        updateCoversOnlyCentering();
+    }
+
+    /** Centers only the carousel dots above the Dock in Covers Only mode when unfocused; keeps hero anchored to dock left margin. */
+    private void updateCoversOnlyCentering() {
+        if (hero == null || heroDots == null) return;
+        hero.setTranslationX(0f);
+        if (spotlightElements != Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY || topZone == null) {
+            heroCoversCenterTx = 0f;
+            if (!spotlightFocused) heroDots.setTranslationX(0f);
+            return;
+        }
+        int topW = topZone.getWidth();
+        if (topW <= 0) return;
+        int count = heroDots.getChildCount();
+        float dotsW = heroDots.getWidth();
+        if (dotsW <= 0f && count > 0) {
+            dotsW = (count * 6f + Math.max(0, count - 1) * 7f) * density;
+        }
+        if (dotsW <= 0f) return;
+        int marginStart = 0;
+        if (hero.getLayoutParams() instanceof ViewGroup.MarginLayoutParams) {
+            marginStart = ((ViewGroup.MarginLayoutParams) hero.getLayoutParams()).getMarginStart();
+        }
+        float dotsRestLeft = marginStart + hero.getPaddingStart() + 2f * density;
+        heroCoversCenterTx = Math.max(0f, (topW - dotsW) / 2f - dotsRestLeft);
+        if (!spotlightFocused) {
+            heroDots.setTranslationX(heroCoversCenterTx);
+        } else {
+            heroDots.setTranslationX(0f);
+        }
+    }
 
     private void adjustHeroY() {
-        if (hero == null) return;
-        hero.removeCallbacks(adjustHeroYRunnable);
-        hero.post(adjustHeroYRunnable);
+        // Hero is anchored to the bottom of topZone in activity_main.xml, directly above bottomZone.
+        if (hero != null) hero.setTranslationY(0f);
     }
 
     private void removeCurrentSpotlight() {
@@ -2396,11 +2439,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 dot.setLayoutParams(lp);
             }
         }
+        if (spotlightElements == Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY) {
+            heroDots.post(this::updateCoversOnlyCentering);
+        }
     }
 
     private void applySpotlightTexts(SpotlightManager.Item item) {
+        final boolean full = (spotlightElements == Config.SPOTLIGHT_ELEMENTS_FULL);
+        final boolean coversOnly = (spotlightElements == Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY);
+
         if (heroBadge != null) {
-            if (item.service != null && !item.service.isEmpty()) {
+            if (coversOnly) {
+                heroBadge.setText("");
+                heroBadge.setVisibility(View.GONE);
+            } else if (item.service != null && !item.service.isEmpty()) {
                 heroBadge.setText(item.service);
                 if (heroBadgeDrawable == null) {
                     heroBadgeDrawable = new GradientDrawable();
@@ -2410,31 +2462,47 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 heroBadgeDrawable.setColor(item.badgeColor);
                 heroBadge.setVisibility(spotlightFocused ? View.INVISIBLE : View.VISIBLE);
             } else {
-                heroBadge.setVisibility(View.INVISIBLE);
+                heroBadge.setText("");
+                heroBadge.setVisibility(View.GONE);
             }
         }
 
         if (heroName != null) {
             heroName.setText(item.title);
+            if (coversOnly) {
+                heroName.setVisibility(spotlightFocused ? View.VISIBLE : View.GONE);
+                heroName.setAlpha(spotlightFocused ? 1f : 0f);
+            } else {
+                heroName.setVisibility(View.VISIBLE);
+                heroName.setAlpha(1f);
+            }
         }
 
         if (heroMeta != null) {
-            if (item.meta != null && !item.meta.isEmpty()) {
+            if (!full) {
+                heroMeta.setText("");
+                heroMeta.setVisibility(View.GONE);
+            } else if (item.meta != null && !item.meta.isEmpty()) {
                 heroMeta.setText(item.meta);
                 heroMeta.setVisibility(View.VISIBLE);
             } else {
                 heroMeta.setText("");
-                heroMeta.setVisibility(View.INVISIBLE);
+                heroMeta.setVisibility(View.GONE);
             }
         }
 
         if (heroOverview != null) {
-            if (item.overview != null && !item.overview.trim().isEmpty()) {
+            if (!full) {
+                heroOverview.setScrolling(false);
+                heroOverview.setText("");
+                heroOverview.setVisibility(View.GONE);
+            } else if (item.overview != null && !item.overview.trim().isEmpty()) {
                 heroOverview.setText(item.overview.trim());
                 heroOverview.setVisibility(View.VISIBLE);
             } else {
+                heroOverview.setScrolling(false);
                 heroOverview.setText("");
-                heroOverview.setVisibility(View.INVISIBLE);
+                heroOverview.setVisibility(View.GONE);
             }
         }
         if (heroActionPill != null) {
@@ -2455,6 +2523,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     heroActionBadgeDrawable.setColor(item.badgeColor);
                 }
                 if (heroActionService != null) {
+                    heroActionService.setEllipsize(null);
                     heroActionService.setText(svc);
                     positionActionBadgeAndMarquee();
                 }
@@ -2490,7 +2559,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 float t = (phase - MARQUEE_PAUSE_MS - marqueeTravelMs - MARQUEE_PAUSE_MS) / marqueeTravelMs;
                 pos = 1f - (t * t * (3f - 2f * t));   // smoothstep back to start
             }
-            heroActionService.setTranslationX(-marqueeOverflow * pos);
+            if (heroActionBadgeBox != null) {
+                heroActionBadgeBox.scrollTo(Math.round(marqueeOverflow * pos), 0);
+            }
             android.view.Choreographer.getInstance().postFrameCallback(this);
         }
     };
@@ -2505,6 +2576,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 heroActionService.getText().toString().toUpperCase(Locale.getDefault()));
         float overflow = textW - innerW;
         android.view.Choreographer.getInstance().removeFrameCallback(marqueeFrameCallback);
+        heroActionBadgeBox.scrollTo(0, 0);
         if (overflow <= 2f) {
             // Center short names cleanly inside the colored badge with zero jitter
             heroActionService.setTranslationX((innerW - textW) / 2f);
@@ -2561,10 +2633,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private void animateSpotlightFocus(final boolean focused) {
         ++spotlightFocusAnimToken;
         android.view.Choreographer.getInstance().removeFrameCallback(spotlightFocusFrameCallback);
-        final boolean hasBadgeText = heroBadge != null && heroBadge.getText().length() > 0;
-        // Exact horizontal shift of heroDots when pill (206+14dp) + left arrow (18+6dp) appear/disappear
-        final float dotsShiftX = (206f + 14f + 18f + 6f) * density;
+        final boolean full = (spotlightElements == Config.SPOTLIGHT_ELEMENTS_FULL);
+        final boolean coversOnly = (spotlightElements == Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY);
+        final boolean hasBadgeText = !coversOnly && heroBadge != null && heroBadge.getText().length() > 0;
+        // Exact horizontal shift of heroDots when pill (174+10dp) + left arrow (15+5dp) appear/disappear
+        final float dotsShiftX = (174f + 10f + 15f + 5f) * density;
         if (focused) {
+            if (coversOnly && heroName != null) {
+                heroName.setVisibility(View.VISIBLE);
+                heroName.setAlpha(0f);
+            }
             if (heroActionPill != null) {
                 heroActionPill.setVisibility(View.VISIBLE);
                 heroActionPill.setAlpha(0f);
@@ -2578,7 +2656,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 heroArrowLeft.setTranslationX(-dotsShiftX * 0.45f);
             }
             if (heroDots != null) {
-                heroDots.setTranslationX(-dotsShiftX);
+                float dotsStartTx = coversOnly ? (heroCoversCenterTx - dotsShiftX) : -dotsShiftX;
+                heroDots.setTranslationX(dotsStartTx);
             }
             if (heroArrowRight != null) {
                 heroArrowRight.setVisibility(View.VISIBLE);
@@ -2591,9 +2670,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 heroRemoveHint.setTranslationX(-14f * density);
             }
             positionActionBadgeAndMarquee();
+            if (heroOverview != null) heroOverview.setScrolling(full);
         } else {
             ++actionMarqueeToken;
             android.view.Choreographer.getInstance().removeFrameCallback(marqueeFrameCallback);
+            if (heroOverview != null) heroOverview.setScrolling(false);
             if (hasBadgeText) {
                 heroBadge.setVisibility(View.VISIBLE);
                 heroBadge.setAlpha(0f);
@@ -2615,7 +2696,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void applySpotlightFocusFrame(boolean focused, float eased, boolean hasBadgeText, float dotsShiftX) {
         float controlsAlpha = focused ? eased : (1f - eased);
-        float dotsTx = focused ? (-dotsShiftX * (1f - eased)) : (-dotsShiftX * eased);
+        boolean coversOnly = (spotlightElements == Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY);
+        // Single direct trajectory for dots: in Covers Only, glides smoothly from center to focused position beside pill.
+        float dotsStartTx = coversOnly ? (heroCoversCenterTx - dotsShiftX) : -dotsShiftX;
+        float dotsTx = focused ? (dotsStartTx * (1f - eased)) : (dotsStartTx * eased);
+        if (coversOnly && heroName != null) {
+            heroName.setAlpha(controlsAlpha);
+            if (!focused && eased >= 1f) {
+                heroName.setVisibility(View.GONE);
+            }
+        }
         if (heroActionPill != null) {
             heroActionPill.setAlpha(controlsAlpha);
             float sc = 0.94f + 0.06f * controlsAlpha;
@@ -2628,7 +2718,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
             }
         }
         if (heroDots != null) {
-            heroDots.setTranslationX((!focused && eased >= 1f) ? 0f : dotsTx);
+            if (!focused && eased >= 1f) {
+                heroDots.setTranslationX(coversOnly ? heroCoversCenterTx : 0f);
+            } else {
+                heroDots.setTranslationX(dotsTx);
+            }
         }
         if (heroArrowLeft != null) {
             heroArrowLeft.setAlpha(controlsAlpha);
@@ -3080,6 +3174,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 dot.setLayoutParams(lp);
             }
         }
+        if (spotlightElements == Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY) {
+            heroDots.post(this::updateCoversOnlyCentering);
+        }
     }
 
     /**
@@ -3146,8 +3243,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         stopAmbientAnimation();
         hero.animate().cancel();
         ambient.animate().cancel();
-        hero.setAlpha(0f);
         if (spotlightManager == null) {
+            hero.setAlpha(0f);
             heroArt.animate().cancel();
             heroArt.setAlpha(0f);
         }

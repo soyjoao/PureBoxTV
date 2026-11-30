@@ -1872,7 +1872,7 @@ public final class SpotlightManager {
         return "TV";
     }
 
-    private static int badgeColorForService(String service) {
+    public static int badgeColorForService(String service) {
         String s = normalizeServiceKey(service);
         if ("NETFLIX".equals(s)) return 0xFFE50914;
         if ("PRIME VIDEO".equals(s)) return 0xFF0082DC;
@@ -1887,6 +1887,26 @@ public final class SpotlightManager {
         if ("PLEX".equals(s)) return 0xFFE5A00D;
         if ("YOUTUBE".equals(s)) return 0xFFFF0000;
         return 0xFF37474F;
+    }
+
+    /** Single-letter badge initial for a Spotlight streaming service. */
+    public static String badgeLetterForService(String serviceKey, String fallbackLabel) {
+        String s = normalizeServiceKey(serviceKey);
+        if ("NETFLIX".equals(s)) return "N";
+        if ("DISNEY+".equals(s)) return "D";
+        if ("HBO MAX".equals(s)) return "H";
+        if ("PRIME VIDEO".equals(s)) return "P";
+        if ("APPLE TV+".equals(s)) return "A";
+        if ("GLOBOPLAY".equals(s)) return "G";
+        if ("NUVIO".equals(s)) return "N";
+        if ("STREMIO".equals(s)) return "S";
+        if ("PARAMOUNT+".equals(s)) return "P";
+        if ("CRUNCHYROLL".equals(s)) return "C";
+        if ("PLEX".equals(s)) return "P";
+        if ("YOUTUBE".equals(s)) return "Y";
+        String base = (fallbackLabel != null && !fallbackLabel.trim().isEmpty()) ? fallbackLabel.trim() : s;
+        if (base.isEmpty()) return "?";
+        return base.substring(0, 1).toUpperCase(Locale.ROOT);
     }
 
     private static String packageForService(String service) {

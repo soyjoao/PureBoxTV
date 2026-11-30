@@ -98,8 +98,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     static final float FOCUS_SCALE = 1.10f;
-    /** Design size of a tile (dp); tiles shrink from here when the columns don't fit, see tileWidthPx. */
-    static final float DESIGN_W_DP = 180f, DESIGN_H_DP = 101f;
+    /** Design size of a tile (dp) calibrated for the standard 960x540dp Android TV viewport (1280x720@213dpi / 1920x1080@320dpi). */
+    static final float DESIGN_W_DP = 148f, DESIGN_H_DP = 83f;
 
     /**
      * Tile width for a grid of this inner width: the cell minus room for the focus zoom and the glass
@@ -135,16 +135,64 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     static final float COMPACT_ITEM_EXTRA_DP = 4 + 4 + 4 + 20;
     static final float COMPACT_BOTTOM_ROOM_DP = 16;
 
-    /** item_app.xml: 8dp padding above and below, a 7dp gap and the 22dp name label under the tile. */
-    static final float ITEM_EXTRA_DP = 45;
+    /** item_app.xml: 6dp padding above and below, a 5dp gap and the 18dp name label under the tile. */
+    static final float ITEM_EXTRA_DP = 35;
+    /** Compact mode (2 visible rows): 4dp padding, 3dp gap and 15dp label so 2 rows stay generous and never crowd the Spotlight/Clock. */
+    static final float COMPACT_DENSITY_ITEM_EXTRA_DP = 26;
+    /** Dense mode (3 visible rows): tighter 3dp padding, 2dp gap and 14dp compact label so 3 full rows fit cleanly. */
+    static final float DENSE_ITEM_EXTRA_DP = 22;
     /** DockDecoration's offsets above and below the dock row. */
-    static final float DOCK_EXTRA_DP = 6 + 12;
+    static final float DOCK_EXTRA_DP = 6 + 10;
+    /** Bottom zone top padding (accommodates DockDecoration top pad + focus zoom) and bottom TV safe margin. */
+    static final float BOTTOM_ZONE_TOP_PAD_DP = 14;
+    static final float BOTTOM_ZONE_BOTTOM_SAFE_DP = 12;
+    /** Max share of the full viewport height for Compact (2 rows, keeps full Spotlight + Clock clear) and Dense (3 rows). */
+    static final float COMPACT_MAX_VIEWPORT_SHARE = 0.43f;
+    static final float DENSE_MAX_VIEWPORT_SHARE = 0.56f;
     /** Room kept under the last row rows_below_dock asks for (MainActivity places the dock with the same). */
-    static final float BOTTOM_ROOM_DP = 30;
-    /** Room kept above the dock for the dock title (48sp hero name plus its 40dp gap) when dock_title is on. */
-    static final float TITLE_ROOM_DP = 104;
+    static final float BOTTOM_ROOM_DP = 22;
+    /** Room kept above the dock for the dock title when dock_title is on. */
+    static final float TITLE_ROOM_DP = 86;
     /** dock_row false: room above the first row for its zoom and glass (MainActivity places the grid with it). */
-    static final float TOP_ROOM_DP = 12;
+    static final float TOP_ROOM_DP = 10;
+
+    static int itemHeightForDensity(int tileHeightPx, int gridDensity, float density) {
+        float extra = gridDensity == Config.GRID_DENSITY_DENSE ? DENSE_ITEM_EXTRA_DP
+                : gridDensity == Config.GRID_DENSITY_COMPACT ? COMPACT_DENSITY_ITEM_EXTRA_DP
+                : ITEM_EXTRA_DP;
+        return tileHeightPx + Math.round(extra * density);
+    }
+
+    /**
+     * Computes the tile width for the bottom zone so that {@code gridDensity + 1} full rows
+     * (1=Comfortable, 2=Compact, 3=Dense) fit cleanly inside the viewport height budget on any resolution/DPI.
+     */
+    static int tileWidthForBottomZone(int innerWidthPx, int viewportHeightPx, int columns, int gridDensity, float density) {
+        int w = tileWidthPx(innerWidthPx, columns, density);
+        if (viewportHeightPx <= 0) return w;
+        int visibleRows = Math.max(1, Math.min(3, gridDensity + 1));
+        float maxShare = gridDensity == Config.GRID_DENSITY_DENSE ? DENSE_MAX_VIEWPORT_SHARE
+                : gridDensity == Config.GRID_DENSITY_COMPACT ? COMPACT_MAX_VIEWPORT_SHARE
+                : 0.40f;
+        // Budget excludes the 12dp TV safe bottom margin on homeLayout.
+        float maxZonePx = viewportHeightPx * maxShare - BOTTOM_ZONE_BOTTOM_SAFE_DP * density;
+        float fixedPx = (BOTTOM_ZONE_TOP_PAD_DP + DOCK_EXTRA_DP) * density;
+        float extraDp = gridDensity == Config.GRID_DENSITY_DENSE ? DENSE_ITEM_EXTRA_DP
+                : gridDensity == Config.GRID_DENSITY_COMPACT ? COMPACT_DENSITY_ITEM_EXTRA_DP
+                : ITEM_EXTRA_DP;
+        float maxTileH = ((maxZonePx - fixedPx) / visibleRows) - extraDp * density;
+        if (maxTileH <= 0f) return Math.round(72 * density);
+        int byHeight = Math.round(maxTileH * DESIGN_W_DP / DESIGN_H_DP);
+        return Math.max(Math.round(72 * density), Math.min(w, byHeight));
+    }
+
+    /** Exact Bottom Zone height in pixels to frame {@code gridDensity + 1} complete rows with zero peeking. */
+    static int bottomZoneHeightPx(int tileWidthPx, int gridDensity, float density) {
+        int visibleRows = Math.max(1, Math.min(3, gridDensity + 1));
+        int itemH = itemHeightForDensity(tileHeightPx(tileWidthPx), gridDensity, density);
+        return Math.round((BOTTOM_ZONE_TOP_PAD_DP + DOCK_EXTRA_DP) * density)
+                + itemH * visibleRows;
+    }
 
     /**
      * Tile width that fits the columns across and, with rows_below_dock > 0, the dock (with its title above it,
@@ -173,7 +221,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     private final Context ctx;
     private final int rowsBelowDock;
+    private int viewportHeightPx;
     private final boolean dockTitle;
+
+    void setViewportHeightPx(int h) {
+        this.viewportHeightPx = h;
+    }
     /** The owner's saved order (reorder button, Order): key -> rank. Empty when there is none or it no longer applies. */
     private Map<String, Integer> savedRanks = Collections.emptyMap();
     /** Dock size recorded with the saved order (Order.docked), or -1: then dock_apps says which tiles are docked. */
@@ -224,6 +277,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     AppAdapter(Context ctx, TileListener listener, int dockSize, Config cfg) {
         this.ctx = ctx;
+        this.viewportHeightPx = ctx.getResources().getDisplayMetrics().heightPixels;
         this.listener = listener;
         this.dockSize = dockSize;
         this.favourites = cfg.dockApps;
@@ -434,7 +488,10 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         float density = parent.getResources().getDisplayMetrics().density;
         int width = parent.getWidth() > 0 ? parent.getWidth() : parent.getMeasuredWidth();
         int inner = width - parent.getPaddingLeft() - parent.getPaddingRight();
-        int w = tileWidthPx(inner, parent.getHeight(), dockSize, rowsBelowDock, dockTitle, dockRow, density), h = tileHeightPx(w);
+        int w = dockRow && viewportHeightPx > 0
+                ? tileWidthForBottomZone(inner, viewportHeightPx, dockSize, rowsBelowDock, density)
+                : tileWidthPx(inner, parent.getHeight(), dockSize, rowsBelowDock, dockTitle, dockRow, density);
+        int h = tileHeightPx(w);
         View card = v.findViewById(R.id.card);
         ViewGroup.LayoutParams cardLp = card.getLayoutParams();
         cardLp.width = w;
@@ -443,12 +500,24 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         View name = v.findViewById(R.id.name);
         ViewGroup.MarginLayoutParams nameLp = (ViewGroup.MarginLayoutParams) name.getLayoutParams();
         nameLp.width = w;
-        nameLp.topMargin = h + Math.round((dockRow ? 7 : 4) * density);
-        if (!dockRow) {
-            // Compact spacing (COMPACT_ITEM_EXTRA_DP): 4dp item padding and a 20dp name instead of 8dp and 22dp.
-            nameLp.height = Math.round(20 * density);
+        if (dockRow && rowsBelowDock == Config.GRID_DENSITY_DENSE) {
+            nameLp.topMargin = h + Math.round(2 * density);
+            nameLp.height = Math.round(14 * density);
+            int pad = Math.round(3 * density);
+            v.setPadding(v.getPaddingLeft(), pad, v.getPaddingRight(), pad);
+        } else if (dockRow && rowsBelowDock == Config.GRID_DENSITY_COMPACT) {
+            nameLp.topMargin = h + Math.round(3 * density);
+            nameLp.height = Math.round(15 * density);
             int pad = Math.round(4 * density);
             v.setPadding(v.getPaddingLeft(), pad, v.getPaddingRight(), pad);
+        } else {
+            nameLp.topMargin = h + Math.round((dockRow ? 5 : 4) * density);
+            if (!dockRow) {
+                // Compact spacing (COMPACT_ITEM_EXTRA_DP): 4dp item padding and a 20dp name instead of 8dp and 22dp.
+                nameLp.height = Math.round(20 * density);
+                int pad = Math.round(4 * density);
+                v.setPadding(v.getPaddingLeft(), pad, v.getPaddingRight(), pad);
+            }
         }
         name.setLayoutParams(nameLp);
         // A sideways row would stretch a match_parent item across the whole screen: give it a grid column's width.

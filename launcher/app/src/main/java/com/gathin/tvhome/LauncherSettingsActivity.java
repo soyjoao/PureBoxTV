@@ -32,7 +32,9 @@ public final class LauncherSettingsActivity extends Activity {
     static final String EXTRA_REORDER = "com.gathin.tvhome.extra.REORDER_FROM_SETTINGS";
     private SharedPreferences choices;
     private final TextView[] columnChoices = new TextView[4];
-    private final TextView[] rowChoices = new TextView[4];
+    private final TextView[] densityChoices = new TextView[3];
+    private final TextView[] elementsChoices = new TextView[3];
+    private TextView spotlightElementsDenseHint;
     private static final int[] DOCK_OPACITIES = {100, 70, 50, 30};
     private final TextView[] dockChoices = new TextView[DOCK_OPACITIES.length];
     private static final String[] CLOCK_FORMATS = {"system", "12", "24"};
@@ -42,13 +44,14 @@ public final class LauncherSettingsActivity extends Activity {
     private TextView wallpaperChoice;
     private TextView spotlightEnabledChoice;
     private TextView spotlightWatchNextChoice;
-    private TextView spotlightServicesChoice;
+    private LinearLayout spotlightServicesChoice;
+    private TextView versionChoice;
+    private boolean checkingUpdate;
     private TextView animationsChoice;
     private TextView advancedChoice;
     private TextView tmdbApiKeyChoice;
     private TextView fanartApiKeyChoice;
     private TextView tvdbApiKeyChoice;
-    private TextView performanceModeChoice;
     private TextView dockBandChoice;
     private TextView dockGlassChoice;
     private TextView alwaysShowNamesChoice;
@@ -78,7 +81,8 @@ public final class LauncherSettingsActivity extends Activity {
     private int activeCategory = 0;
     private View focusedSettingsRow;
     private int columns;
-    private int rowsBelowDock;
+    private int gridDensity;
+    private int spotlightElements;
     private int dockOpacity;
     private String clockFormat;
     private int idleClockMinutes;
@@ -99,7 +103,6 @@ public final class LauncherSettingsActivity extends Activity {
     private boolean appGlow;
     private boolean libraryButton;
     private boolean showLibraryPill;
-    private boolean performanceMode;
 
     private static int nearestDockOpacity(int value) {
         int best = DOCK_OPACITIES[0];
@@ -128,7 +131,8 @@ public final class LauncherSettingsActivity extends Activity {
             finish();
         });
         columns = config.columns;
-        rowsBelowDock = config.rowsBelowDock;
+        gridDensity = config.gridDensity;
+        spotlightElements = config.spotlightElements;
         dockOpacity = nearestDockOpacity(config.dockOpacity);
         clockFormat = config.clockFormat;
         idleClockMinutes = config.homeIdleClockMinutes;
@@ -149,7 +153,6 @@ public final class LauncherSettingsActivity extends Activity {
         appGlow = config.appGlow;
         libraryButton = config.libraryButton;
         showLibraryPill = config.showLibraryPill;
-        performanceMode = choices.getBoolean(Config.PERFORMANCE_MODE_KEY, true);
 
         int[] ids = {R.id.columns4, R.id.columns5, R.id.columns6, R.id.columns7};
         for (int i = 0; i < ids.length; i++) {
@@ -163,18 +166,68 @@ public final class LauncherSettingsActivity extends Activity {
                 refresh();
             });
         }
-        int[] rowIds = {R.id.rows0, R.id.rows1, R.id.rows2, R.id.rows3};
-        for (int i = 0; i < rowIds.length; i++) {
+        int[] densityIds = {R.id.densityComfortable, R.id.densityCompact, R.id.densityDense};
+        for (int i = 0; i < densityIds.length; i++) {
             final int value = i;
-            rowChoices[i] = findViewById(rowIds[i]);
-            rowChoices[i].setOnClickListener(v -> {
-                if (rowsBelowDock == value) return;
-                rowsBelowDock = value;
-                choices.edit().putInt(Config.ROWS_BELOW_DOCK_KEY, value).apply();
+            densityChoices[i] = findViewById(densityIds[i]);
+            densityChoices[i].setOnClickListener(v -> {
+                if (gridDensity == value) return;
+                gridDensity = value;
+                SharedPreferences.Editor ed = choices.edit()
+                        .putInt(Config.GRID_DENSITY_KEY, value)
+                        .remove(Config.ROWS_BELOW_DOCK_KEY);
+                if (value == Config.GRID_DENSITY_DENSE) {
+                    if (spotlightElements != Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY) {
+                        if (!choices.contains(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)) {
+                            ed.putInt(Config.SPOTLIGHT_ELEMENTS_PREV_KEY, spotlightElements);
+                        }
+                        spotlightElements = Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY;
+                        ed.putInt(Config.SPOTLIGHT_ELEMENTS_KEY, spotlightElements);
+                    }
+                } else if (value == Config.GRID_DENSITY_COMPACT) {
+                    int candidate = choices.contains(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)
+                            ? choices.getInt(Config.SPOTLIGHT_ELEMENTS_PREV_KEY, spotlightElements)
+                            : spotlightElements;
+                    if (candidate == Config.SPOTLIGHT_ELEMENTS_FULL) {
+                        if (!choices.contains(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)) {
+                            ed.putInt(Config.SPOTLIGHT_ELEMENTS_PREV_KEY, candidate);
+                        }
+                        spotlightElements = Config.SPOTLIGHT_ELEMENTS_TITLE_ONLY;
+                        ed.putInt(Config.SPOTLIGHT_ELEMENTS_KEY, spotlightElements);
+                    } else {
+                        spotlightElements = candidate;
+                        ed.putInt(Config.SPOTLIGHT_ELEMENTS_KEY, spotlightElements)
+                                .remove(Config.SPOTLIGHT_ELEMENTS_PREV_KEY);
+                    }
+                } else if (choices.contains(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)) {
+                    spotlightElements = choices.getInt(Config.SPOTLIGHT_ELEMENTS_PREV_KEY, Config.SPOTLIGHT_ELEMENTS_FULL);
+                    ed.putInt(Config.SPOTLIGHT_ELEMENTS_KEY, spotlightElements)
+                            .remove(Config.SPOTLIGHT_ELEMENTS_PREV_KEY);
+                }
+                ed.apply();
                 changed();
                 refresh();
             });
         }
+        int[] elementsIds = {R.id.elementsFull, R.id.elementsTitleOnly, R.id.elementsCoversOnly};
+        for (int i = 0; i < elementsIds.length; i++) {
+            final int value = i;
+            elementsChoices[i] = findViewById(elementsIds[i]);
+            elementsChoices[i].setOnClickListener(v -> {
+                if (!spotlightEnabled) return;
+                if (gridDensity == Config.GRID_DENSITY_DENSE && value != Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY) return;
+                if (gridDensity == Config.GRID_DENSITY_COMPACT && value == Config.SPOTLIGHT_ELEMENTS_FULL) return;
+                if (spotlightElements == value) return;
+                spotlightElements = value;
+                choices.edit()
+                        .putInt(Config.SPOTLIGHT_ELEMENTS_KEY, value)
+                        .remove(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)
+                        .apply();
+                changed();
+                refresh();
+            });
+        }
+        spotlightElementsDenseHint = findViewById(R.id.spotlightElementsDenseHint);
         int[] dockIds = {R.id.dock100, R.id.dock70, R.id.dock50, R.id.dock30};
         for (int i = 0; i < dockIds.length; i++) {
             final int value = DOCK_OPACITIES[i];
@@ -217,7 +270,8 @@ public final class LauncherSettingsActivity extends Activity {
             findViewById(android.R.id.content).setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
         if (getResources().getBoolean(R.bool.rtl_app_grid)) {
             reverseRow(columnChoices);
-            reverseRow(rowChoices);
+            reverseRow(densityChoices);
+            reverseRow(elementsChoices);
             reverseRow(dockChoices);
             reverseRow(clockChoices);
             reverseRow(idleClockChoices);
@@ -283,13 +337,6 @@ public final class LauncherSettingsActivity extends Activity {
                 Config.TVDB_API_KEY,
                 SpotlightManager.DEFAULT_TVDB_API_KEY,
                 SpotlightManager.getTvdbApiKey(this)));
-        performanceModeChoice = findViewById(R.id.performanceModeChoice);
-        performanceModeChoice.setOnClickListener(v -> {
-            performanceMode = !performanceMode;
-            choices.edit().putBoolean(Config.PERFORMANCE_MODE_KEY, performanceMode).apply();
-            MainActivity.applyPerformanceMode(this);
-            refresh();
-        });
         dockBandChoice = findViewById(R.id.dockBandChoice);
         dockBandChoice.setOnClickListener(v -> {
             dockBand = !dockBand;
@@ -373,7 +420,10 @@ public final class LauncherSettingsActivity extends Activity {
         followThemeChoice = findViewById(R.id.followThemeChoice);
         followThemeChoice.setOnClickListener(v -> {
             if (!hasOnTvChoices()) return;
-            choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
+            choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY)
+                    .remove(Config.GRID_DENSITY_KEY)
+                    .remove(Config.SPOTLIGHT_ELEMENTS_KEY).remove(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)
+                    .remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
                     .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY)
                     .remove(Config.IDLE_CLOCK_MINUTES_KEY).remove(OpenOnStart.KEY)
@@ -387,7 +437,8 @@ public final class LauncherSettingsActivity extends Activity {
                     .remove(Config.LIBRARY_BUTTON_KEY).remove(Config.SHOW_LIBRARY_PILL_KEY).commit();
             Config current = Config.load(this);
             columns = current.columns;
-            rowsBelowDock = current.rowsBelowDock;
+            gridDensity = current.gridDensity;
+            spotlightElements = current.spotlightElements;
             dockOpacity = nearestDockOpacity(current.dockOpacity);
             clockFormat = current.clockFormat;
             idleClockMinutes = current.homeIdleClockMinutes;
@@ -417,8 +468,11 @@ public final class LauncherSettingsActivity extends Activity {
         sectionTitle = findViewById(R.id.sectionTitle);
         settingsDockPanel = findViewById(R.id.settingsDockPanel);
         settingsScroll = findViewById(R.id.settingsScroll);
-        TextView versionView = findViewById(R.id.settingsVersion);
-        if (versionView != null) versionView.setText("PureBoxTV v" + BuildConfig.VERSION_NAME);
+        versionChoice = findViewById(R.id.versionChoice);
+        if (versionChoice != null) {
+            versionChoice.setText(UpdateChecker.displayVersion(BuildConfig.VERSION_NAME));
+            versionChoice.setOnClickListener(v -> checkForUpdates());
+        }
 
         navItems = new TextView[] {
                 findViewById(R.id.navAppearance),
@@ -786,11 +840,33 @@ public final class LauncherSettingsActivity extends Activity {
         for (int i = 0; i < columnChoices.length; i++) {
             columnChoices[i].setSelected(columns == i + 4);
         }
-        for (int i = 0; i < rowChoices.length; i++) {
-            rowChoices[i].setSelected(rowsBelowDock == i);
+        for (int i = 0; i < densityChoices.length; i++) {
+            densityChoices[i].setSelected(gridDensity == i);
+        }
+        boolean denseMode = (gridDensity == Config.GRID_DENSITY_DENSE);
+        boolean compactMode = (gridDensity == Config.GRID_DENSITY_COMPACT);
+        int effectiveElements = Config.effectiveSpotlightElements(gridDensity, spotlightElements);
+        for (int i = 0; i < elementsChoices.length; i++) {
+            boolean lockedByDensity = (denseMode && i != Config.SPOTLIGHT_ELEMENTS_COVERS_ONLY)
+                    || (compactMode && i == Config.SPOTLIGHT_ELEMENTS_FULL);
+            boolean disabled = !spotlightEnabled || lockedByDensity;
+            elementsChoices[i].setSelected(effectiveElements == i);
+            setPillDisabled(elementsChoices[i], disabled);
+        }
+        if (spotlightElementsDenseHint != null) {
+            if (denseMode) {
+                spotlightElementsDenseHint.setText(R.string.spotlight_elements_dense_hint);
+                spotlightElementsDenseHint.setVisibility(View.VISIBLE);
+            } else if (compactMode) {
+                spotlightElementsDenseHint.setText(R.string.spotlight_elements_compact_hint);
+                spotlightElementsDenseHint.setVisibility(View.VISIBLE);
+            } else {
+                spotlightElementsDenseHint.setVisibility(View.GONE);
+            }
         }
         for (int i = 0; i < dockChoices.length; i++) {
             dockChoices[i].setSelected(dockOpacity == DOCK_OPACITIES[i]);
+            setPillDisabled(dockChoices[i], !dockBand);
         }
         for (int i = 0; i < clockChoices.length; i++) {
             clockChoices[i].setSelected(CLOCK_FORMATS[i].equals(clockFormat));
@@ -801,8 +877,7 @@ public final class LauncherSettingsActivity extends Activity {
         applyDockPanelStyle();
         setTogglePill(animationsChoice, animations);
         setTogglePill(advancedChoice, advancedEffects);
-        advancedChoice.setEnabled(animations);
-        advancedChoice.setAlpha(animations ? 1f : 0.45f);
+        setPillDisabled(advancedChoice, !animations);
 
         String wallpaperCurrent = choices.getString(Config.WALLPAPER_CHOICE_KEY, null);
         wallpaperChoice.setText(spotlightEnabled ? getString(R.string.wallpaper_spotlight_active)
@@ -813,37 +888,45 @@ public final class LauncherSettingsActivity extends Activity {
 
         setTogglePill(spotlightEnabledChoice, spotlightEnabled);
         setTogglePill(spotlightWatchNextChoice, spotlightWatchNext);
-        spotlightWatchNextChoice.setAlpha(spotlightEnabled ? 1f : 0.45f);
+        setPillDisabled(spotlightWatchNextChoice, !spotlightEnabled);
         updateSpotlightServicesSummary();
-        spotlightServicesChoice.setAlpha(spotlightEnabled ? 1f : 0.45f);
+        setPillDisabled(spotlightServicesChoice, !spotlightEnabled);
         tmdbApiKeyChoice.setText(formatApiKeyState(SpotlightManager.getTmdbApiKey(this)));
         fanartApiKeyChoice.setText(formatApiKeyState(SpotlightManager.getFanartApiKey(this)));
         tvdbApiKeyChoice.setText(formatApiKeyState(SpotlightManager.getTvdbApiKey(this)));
-        float apiAlpha = spotlightEnabled ? 1f : 0.45f;
-        tmdbApiKeyChoice.setAlpha(apiAlpha);
-        fanartApiKeyChoice.setAlpha(apiAlpha);
-        tvdbApiKeyChoice.setAlpha(apiAlpha);
+        setPillDisabled(tmdbApiKeyChoice, !spotlightEnabled);
+        setPillDisabled(fanartApiKeyChoice, !spotlightEnabled);
+        setPillDisabled(tvdbApiKeyChoice, !spotlightEnabled);
 
-        setTogglePill(performanceModeChoice, performanceMode);
         setTogglePill(dockBandChoice, dockBand);
         setTogglePill(dockGlassChoice, dockGlass);
-        dockGlassChoice.setAlpha(dockBand ? 1f : 0.45f);
+        setPillDisabled(dockGlassChoice, !dockBand);
         setTogglePill(alwaysShowNamesChoice, alwaysShowNames);
         setTogglePill(showGreetingChoice, showGreeting);
         greetingNameChoice.setText(greetingName.isEmpty() ? getString(R.string.off) : greetingName);
         greetingNameChoice.setSelected(!greetingName.isEmpty());
-        greetingNameChoice.setAlpha(showGreeting ? 1f : 0.45f);
+        setPillDisabled(greetingNameChoice, !showGreeting);
         setTogglePill(showStatsChoice, showStats);
         setTogglePill(showWeatherChoice, showWeather);
         weatherCityChoice.setText(weatherCity.isEmpty() ? getString(R.string.weather_city_auto) : weatherCity);
         weatherCityChoice.setSelected(!weatherCity.isEmpty());
-        weatherCityChoice.setAlpha(showWeather ? 1f : 0.45f);
+        setPillDisabled(weatherCityChoice, !showWeather);
         setTogglePill(ambientGlowChoice, ambientGlow);
         setTogglePill(appGlowChoice, appGlow);
         setTogglePill(libraryButtonChoice, libraryButton);
         setTogglePill(showLibraryPillChoice, showLibraryPill);
         openOnStartChoice.setText(openOnStartLabel());
         followThemeChoice.setSelected(false);
+        setPillDisabled(followThemeChoice, !hasOnTvChoices());
+    }
+
+    private void setPillDisabled(View pill, boolean disabled) {
+        if (pill == null) return;
+        pill.setEnabled(!disabled);
+        pill.setFocusable(!disabled);
+        pill.setFocusableInTouchMode(!disabled);
+        pill.setClickable(!disabled);
+        pill.setAlpha(disabled ? 0.35f : 1f);
     }
 
     private void setTogglePill(TextView pill, boolean on) {
@@ -877,6 +960,8 @@ public final class LauncherSettingsActivity extends Activity {
 
     private boolean hasOnTvChoices() {
         return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
+                || choices.contains(Config.GRID_DENSITY_KEY)
+                || choices.contains(Config.SPOTLIGHT_ELEMENTS_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
                 || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(Config.IDLE_CLOCK_MINUTES_KEY)
@@ -894,27 +979,77 @@ public final class LauncherSettingsActivity extends Activity {
 
     private void updateSpotlightServicesSummary() {
         if (spotlightServicesChoice == null) return;
-        int total = detectedVideoServices.size();
-        if (total == 0) {
-            spotlightServicesChoice.setText(R.string.spotlight_services_empty);
+        spotlightServicesChoice.removeAllViews();
+        float d = getResources().getDisplayMetrics().density;
+        java.util.Set<String> disabled = SpotlightManager.getDisabledServices(this);
+        List<SpotlightManager.ServiceOption> active = new ArrayList<>();
+        for (SpotlightManager.ServiceOption opt : detectedVideoServices) {
+            if (!disabled.contains(opt.key)) active.add(opt);
+        }
+        if (active.isEmpty()) {
             spotlightServicesChoice.setSelected(false);
+            TextView none = new TextView(this);
+            none.setText(R.string.spotlight_services_none);
+            none.setTextColor(0xFFFFFFFF);
+            none.setTextSize(12.5f);
+            none.setSingleLine(true);
+            spotlightServicesChoice.addView(none);
             return;
         }
-        java.util.Set<String> disabled = SpotlightManager.getDisabledServices(this);
-        int enabled = 0;
-        for (SpotlightManager.ServiceOption opt : detectedVideoServices) {
-            if (!disabled.contains(opt.key)) enabled++;
+        spotlightServicesChoice.setSelected(true);
+        int badgeSize = Math.round(16 * d);
+        int gap = Math.round(3 * d);
+        float radius = 4 * d;
+        for (int i = 0; i < active.size(); i++) {
+            SpotlightManager.ServiceOption opt = active.get(i);
+            TextView badge = new TextView(this);
+            badge.setText(SpotlightManager.badgeLetterForService(opt.key, opt.label));
+            badge.setTextColor(0xFFFFFFFF);
+            badge.setTextSize(9.5f);
+            badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            badge.setGravity(android.view.Gravity.CENTER);
+            badge.setIncludeFontPadding(false);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(radius);
+            bg.setColor(SpotlightManager.badgeColorForService(opt.key));
+            badge.setBackground(bg);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(badgeSize, badgeSize);
+            if (i > 0) lp.setMarginStart(gap);
+            spotlightServicesChoice.addView(badge, lp);
         }
-        if (enabled == total) {
-            spotlightServicesChoice.setText(getString(R.string.spotlight_services_all, total));
-            spotlightServicesChoice.setSelected(true);
-        } else if (enabled == 0) {
-            spotlightServicesChoice.setText(R.string.spotlight_services_none);
-            spotlightServicesChoice.setSelected(false);
-        } else {
-            spotlightServicesChoice.setText(getString(R.string.spotlight_services_count, enabled, total));
-            spotlightServicesChoice.setSelected(true);
-        }
+    }
+
+    private void checkForUpdates() {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        Toast.makeText(this, R.string.update_checking, Toast.LENGTH_SHORT).show();
+        final String currentVer = BuildConfig.VERSION_NAME;
+        new Thread(() -> {
+            UpdateChecker.ReleaseInfo info = UpdateChecker.fetchLatest(currentVer);
+            runOnUiThread(() -> {
+                checkingUpdate = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (info == null) {
+                    Toast.makeText(this, R.string.update_check_failed, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                if (info.isNewer) {
+                    new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                            .setTitle(R.string.update_available_title)
+                            .setMessage(getString(R.string.update_available_message,
+                                    UpdateChecker.displayVersion(info.tagName),
+                                    UpdateChecker.displayVersion(currentVer)))
+                            .setPositiveButton(R.string.update_open_browser, (d, which) ->
+                                    open(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.htmlUrl))))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show();
+                } else {
+                    Toast.makeText(this,
+                            getString(R.string.update_up_to_date, UpdateChecker.displayVersion(currentVer)),
+                            Toast.LENGTH_LONG).show();
+                }
+            });
+        }, "purebox-update-check").start();
     }
 
     private void showSpotlightServicesDialog() {

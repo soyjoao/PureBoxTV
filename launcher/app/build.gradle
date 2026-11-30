@@ -36,8 +36,15 @@ android {
     }
 
     buildTypes {
+        dev {
+            initWith debug
+            applicationIdSuffix '.dev'
+            versionNameSuffix '-dev'
+            matchingFallbacks = ['debug']
+        }
         release {
             // R8 strips and optimises the code (AndroidX included): smaller APK, faster start on a slow TV CPU.
+            debuggable false
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

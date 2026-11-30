@@ -9,14 +9,14 @@
     <LinearLayout
         android:id="@+id/panel"
         android:layout_width="wrap_content"
-        android:minWidth="220dp"
+        android:minWidth="196dp"
         android:layout_height="wrap_content"
         android:layout_gravity="top|end"
-        android:layout_marginTop="105dp"
-        android:layout_marginEnd="56dp"
+        android:layout_marginTop="84dp"
+        android:layout_marginEnd="42dp"
         android:orientation="vertical"
         android:background="@drawable/glass_panel"
-        android:padding="6dp"
+        android:padding="5dp"
         android:elevation="12dp">
 
         <LinearLayout

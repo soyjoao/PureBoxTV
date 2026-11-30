@@ -41,6 +41,10 @@ final class Config {
     static final String WALLPAPER_NAME = "wallpaper.jpg";
     static final String SETTINGS_NAME = "launcher_settings";
     static final String ROWS_BELOW_DOCK_KEY = "rows_below_dock";
+    static final String GRID_DENSITY_KEY = "grid_density";
+    static final int GRID_DENSITY_COMFORTABLE = 0;
+    static final int GRID_DENSITY_COMPACT = 1;
+    static final int GRID_DENSITY_DENSE = 2;
     static final String WALLPAPER_CHOICE_KEY = "wallpaper_choice";
     static final String DOCK_OPACITY_KEY = "dock_opacity";
     static final String CLOCK_FORMAT_KEY = "clock_format";
@@ -56,6 +60,11 @@ final class Config {
     static final String WEATHER_LAT_KEY = "weather_lat";
     static final String WEATHER_LON_KEY = "weather_lon";
     static final String SPOTLIGHT_ENABLED_KEY = "spotlight_enabled";
+    static final String SPOTLIGHT_ELEMENTS_KEY = "spotlight_elements";
+    static final String SPOTLIGHT_ELEMENTS_PREV_KEY = "spotlight_elements_prev";
+    static final int SPOTLIGHT_ELEMENTS_FULL = 0;
+    static final int SPOTLIGHT_ELEMENTS_TITLE_ONLY = 1;
+    static final int SPOTLIGHT_ELEMENTS_COVERS_ONLY = 2;
     static final String SPOTLIGHT_SHOW_WATCH_NEXT_KEY = "spotlight_show_watch_next";
     static final String SPOTLIGHT_DISABLED_SERVICES_KEY = "spotlight_disabled_services";
     static final String AMBIENT_GLOW_KEY = "ambient_glow";
@@ -65,7 +74,6 @@ final class Config {
     static final String TMDB_API_KEY = "tmdb_api_key";
     static final String FANART_API_KEY = "fanart_api_key";
     static final String TVDB_API_KEY = "tvdb_api_key";
-    static final String PERFORMANCE_MODE_KEY = "performance_mode";
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
@@ -75,6 +83,25 @@ final class Config {
     /** True when Launcher settings changed something since Home was built at revision {@code seen}. */
     static boolean settingsChanged(long seen, long current) {
         return seen != current;
+    }
+
+    /** Resolves grid density (0=Comfortable, 1=Compact, 2=Dense) with legacy rows_below_dock fallback (0->0, 1..3->1). */
+    static int resolveGridDensity(boolean hasNewKey, int newVal, boolean hasLegacyKey, int legacyVal, int themeDefaultRows) {
+        if (hasNewKey && newVal >= GRID_DENSITY_COMFORTABLE && newVal <= GRID_DENSITY_DENSE) return newVal;
+        if (hasLegacyKey) return legacyVal <= 0 ? GRID_DENSITY_COMFORTABLE : GRID_DENSITY_COMPACT;
+        return themeDefaultRows <= 0 ? GRID_DENSITY_COMFORTABLE : GRID_DENSITY_COMPACT;
+    }
+
+    /** Effective Spotlight elements mode: Dense enforces Covers Only (2); Compact disallows Full (0 -> 1). */
+    static int effectiveSpotlightElements(int gridDensity, int chosenElements) {
+        if (gridDensity == GRID_DENSITY_DENSE) return SPOTLIGHT_ELEMENTS_COVERS_ONLY;
+        if (chosenElements < SPOTLIGHT_ELEMENTS_FULL || chosenElements > SPOTLIGHT_ELEMENTS_COVERS_ONLY) {
+            chosenElements = SPOTLIGHT_ELEMENTS_FULL;
+        }
+        if (gridDensity == GRID_DENSITY_COMPACT && chosenElements == SPOTLIGHT_ELEMENTS_FULL) {
+            return SPOTLIGHT_ELEMENTS_TITLE_ONLY;
+        }
+        return chosenElements;
     }
     private static final String THEME_REVISION_NAME = "theme_revision";
     private static final String THEME_SIGNATURE_KEY = "theme_signature";
@@ -111,6 +138,8 @@ final class Config {
     final boolean animations;
     final boolean advancedEffects;
     final int rowsBelowDock;
+    final int gridDensity;
+    final int spotlightElements;
     final boolean shamsiDate;
     /** Lunisolar date under the date (config.json lunar_date), computed for lunarUtcOffset hours east of UTC (-1: by locale). */
     final boolean lunarDate;
@@ -327,7 +356,8 @@ final class Config {
                    boolean handleViewInputs, boolean tileMenu, boolean dockEvenPadding, boolean dockBand, boolean cinematicDots, boolean cinematicWhiteFocus, boolean wifiStatusColor, int cinematicScrim, int cinematicArt,
                    Map<String, Set<String>> wallpaperMoods, boolean gamepadPassthrough, boolean consumeVolumeKeys, boolean volumePausesFilter, boolean homeIgnoreChannelKeys, boolean powerOnHome, boolean homeLongPressHome, boolean wifiStatusWarnings, List<String> topBarApps, boolean showGreeting, boolean headerWhite, boolean clockWallpaper, int clockWallpaperDim, boolean clockGlow, String glassStyle, boolean singleRow, boolean dockBandAll, boolean lunarDate, int lunarUtcOffset, boolean dateBelowClock, boolean vpnPill, String locale, boolean powerOnHomeAlways, boolean inputsConnectedOnly, boolean inputsCecStateOnly,
                    int openOnStartNetworkWait, boolean openOnStartOnWake, boolean iconOnlyVpn, String clockFormat, boolean backOpensClock, boolean glowSnap,
-                   boolean settingsKeyClearTask, boolean showWeather, String weatherCity, boolean spotlightEnabled) {
+                   boolean settingsKeyClearTask, boolean showWeather, String weatherCity, boolean spotlightEnabled,
+                   int spotlightElements) {
         this.handleViewInputs = handleViewInputs;
         this.tileMenu = tileMenu;
         this.inputKeycodes = inputKeycodes;
@@ -354,6 +384,8 @@ final class Config {
         this.inputUriScheme = inputUriScheme;
         this.columns = columns;
         this.rowsBelowDock = rowsBelowDock;
+        this.gridDensity = rowsBelowDock;
+        this.spotlightElements = effectiveSpotlightElements(rowsBelowDock, spotlightElements);
         this.animations = animations;
         this.advancedEffects = advancedEffects;
         this.shamsiDate = shamsiDate;
@@ -715,8 +747,13 @@ final class Config {
         if (mounted) syncThemeChoices(choices, dir, file);
         int chosenColumns = choices.getInt("columns", columns);
         if (chosenColumns >= 4 && chosenColumns <= 7) columns = chosenColumns;
-        int chosenRows = choices.getInt(ROWS_BELOW_DOCK_KEY, rowsBelow);
-        if (chosenRows >= 0 && chosenRows <= 3) rowsBelow = chosenRows;
+        int gridDensity = resolveGridDensity(
+                choices.contains(GRID_DENSITY_KEY), choices.getInt(GRID_DENSITY_KEY, GRID_DENSITY_COMFORTABLE),
+                choices.contains(ROWS_BELOW_DOCK_KEY), choices.getInt(ROWS_BELOW_DOCK_KEY, rowsBelow),
+                rowsBelow);
+        rowsBelow = gridDensity;
+        int spotlightElements = effectiveSpotlightElements(
+                gridDensity, choices.getInt(SPOTLIGHT_ELEMENTS_KEY, SPOTLIGHT_ELEMENTS_FULL));
         animations = choices.getBoolean("animations", animations);
         advancedEffects = choices.getBoolean("advanced_effects", advancedEffects);
         File wallpaper = resolveWallpaper(ctx, dir, mounted);
@@ -782,7 +819,7 @@ final class Config {
                 Math.max(0, Math.min(90, clockWallpaperDim)), clockGlow, glassStyle, singleRow && dockRow, dockBandAll, lunar, lunarOffset,
                 dateBelowClock, vpnPill, locale, powerOnHomeAlways, inputsConnectedOnly, inputsCecStateOnly,
                 Math.max(0, Math.min(600, openOnStartNetworkWait)), openOnStartOnWake, iconOnlyVpn, clockFormat, backOpensClock, glowSnap,
-                settingsKeyClearTask, showWeather, weatherCity, spotlightEnabled);
+                settingsKeyClearTask, showWeather, weatherCity, spotlightEnabled, spotlightElements);
     }
 
     /**

@@ -20,6 +20,9 @@ Lcom/gathin/tvhome/SpotlightManager$**;
 HSPLcom/gathin/tvhome/GlassView;->**(**)**
 Lcom/gathin/tvhome/GlassView;
 
+HSPLcom/gathin/tvhome/OverviewMarqueeView;->**(**)**
+Lcom/gathin/tvhome/OverviewMarqueeView;
+
 HSPLcom/gathin/tvhome/DockDecoration;->**(**)**
 Lcom/gathin/tvhome/DockDecoration;
 
