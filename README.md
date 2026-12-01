@@ -8,6 +8,8 @@ Projetado para oferecer visual moderno de cinema com **carrossel Spotlight em Fu
 
 ![PureBoxTV — Tela inicial com Carrossel Spotlight](docs/screenshots/home_spotlight.png)
 
+![PureBoxTV — Carrossel Spotlight em foco](docs/screenshots/home_showcase.png)
+
 ---
 
 ## Novidades e diferenciais em relação ao `cleanyourtv` original
