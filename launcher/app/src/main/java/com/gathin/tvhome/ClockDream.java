@@ -9,6 +9,7 @@ import android.service.dreams.DreamService;
 public class ClockDream extends DreamService {
 
     private ClockScene scene;
+    private FloatingClockView floatingClock;
 
     @Override
     protected void attachBaseContext(android.content.Context base) {
@@ -21,26 +22,36 @@ public class ClockDream extends DreamService {
         setInteractive(false);   // any key wakes the TV back to where it was
         setFullscreen(true);
         setScreenBright(false);
-        setContentView(R.layout.dream_clock);
-        ClockFormat.apply(getWindow().getDecorView(), Config.load(this).clockFormat);
-        scene = new ClockScene(getWindow().getDecorView());
-        scene.useHomeWallpaper(this);
+        Config cfg = Config.load(this);
+        if (Config.clockStyle(this) == Config.CLOCK_STYLE_FLOATING) {
+            floatingClock = new FloatingClockView(this);
+            floatingClock.setClockFormat(cfg.clockFormat);
+            setContentView(floatingClock);
+        } else {
+            setContentView(R.layout.dream_clock);
+            ClockFormat.apply(getWindow().getDecorView(), cfg.clockFormat);
+            scene = new ClockScene(getWindow().getDecorView());
+            scene.useHomeWallpaper(this);
+        }
     }
 
     @Override
     public void onDreamingStarted() {
         super.onDreamingStarted();
-        scene.start();
+        if (floatingClock != null) floatingClock.start();
+        if (scene != null) scene.start();
     }
 
     @Override
     public void onDreamingStopped() {
-        scene.stop();
+        if (floatingClock != null) floatingClock.stop();
+        if (scene != null) scene.stop();
         super.onDreamingStopped();
     }
 
     @Override
     public void onDetachedFromWindow() {
+        if (floatingClock != null) floatingClock.stop();
         if (scene != null) scene.stop();
         super.onDetachedFromWindow();
     }

@@ -19,28 +19,38 @@ public class ClockActivity extends Activity {
 
 
     private ClockScene scene;
+    private FloatingClockView floatingClock;
 
     @Override
     @SuppressWarnings("deprecation")
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setContentView(R.layout.dream_clock);
-        ClockFormat.apply(getWindow().getDecorView(), Config.load(this).clockFormat);
+        Config cfg = Config.load(this);
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE);
-        scene = new ClockScene(getWindow().getDecorView());
-        scene.useHomeWallpaper(this);
+        if (Config.clockStyle(this) == Config.CLOCK_STYLE_FLOATING) {
+            floatingClock = new FloatingClockView(this);
+            floatingClock.setClockFormat(cfg.clockFormat);
+            setContentView(floatingClock);
+        } else {
+            setContentView(R.layout.dream_clock);
+            ClockFormat.apply(getWindow().getDecorView(), cfg.clockFormat);
+            scene = new ClockScene(getWindow().getDecorView());
+            scene.useHomeWallpaper(this);
+        }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        scene.start();
+        if (floatingClock != null) floatingClock.start();
+        if (scene != null) scene.start();
     }
 
     @Override
     protected void onPause() {
-        scene.stop();
+        if (floatingClock != null) floatingClock.stop();
+        if (scene != null) scene.stop();
         super.onPause();
         finish();   // never left behind in the back stack
     }

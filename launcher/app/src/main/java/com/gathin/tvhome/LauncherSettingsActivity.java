@@ -30,7 +30,20 @@ public final class LauncherSettingsActivity extends Activity {
     }
 
     static final String EXTRA_REORDER = "com.gathin.tvhome.extra.REORDER_FROM_SETTINGS";
+    private static volatile java.lang.ref.WeakReference<android.graphics.Bitmap> liveBackdropSource;
+
+    /** Stores a weak reference to the active Home Spotlight cover or Wallpaper for optional glass Settings backdrop. */
+    static void setLiveBackdropSource(android.graphics.Bitmap bitmap) {
+        liveBackdropSource = bitmap == null ? null : new java.lang.ref.WeakReference<>(bitmap);
+    }
+
     private SharedPreferences choices;
+    private android.widget.ImageView settingsGlassBgImage;
+    private View settingsGlassScrim;
+    private View settingsMainLayout;
+    private TvSwitchView settingsGlassBackdropChoice;
+    private boolean settingsGlassBackdrop;
+    private android.graphics.Bitmap cachedGlassBitmap;
     private final TextView[] columnChoices = new TextView[4];
     private final TextView[] densityChoices = new TextView[3];
     private final TextView[] elementsChoices = new TextView[3];
@@ -41,33 +54,35 @@ public final class LauncherSettingsActivity extends Activity {
     private final TextView[] clockChoices = new TextView[CLOCK_FORMATS.length];
     private static final int[] IDLE_CLOCK_MINUTES = {5, 15, 30, 60, 0};
     private final TextView[] idleClockChoices = new TextView[IDLE_CLOCK_MINUTES.length];
+    private final TextView[] clockStyleChoices = new TextView[2];
+    private TextView themePresetChoice;
     private TextView wallpaperChoice;
-    private TextView spotlightEnabledChoice;
-    private TextView spotlightWatchNextChoice;
+    private TvSwitchView spotlightEnabledChoice;
+    private TvSwitchView spotlightWatchNextChoice;
     private LinearLayout spotlightServicesChoice;
     private TextView versionChoice;
     private boolean checkingUpdate;
-    private TextView animationsChoice;
-    private TextView advancedChoice;
+    private TvSwitchView animationsChoice;
+    private TvSwitchView advancedChoice;
     private TextView tmdbApiKeyChoice;
     private TextView fanartApiKeyChoice;
     private TextView tvdbApiKeyChoice;
-    private TextView dockBandChoice;
-    private TextView dockGlassChoice;
-    private TextView alwaysShowNamesChoice;
-    private TextView showGreetingChoice;
+    private TvSwitchView dockBandChoice;
+    private TvSwitchView dockGlassChoice;
+    private TvSwitchView alwaysShowNamesChoice;
+    private TvSwitchView showGreetingChoice;
     private TextView greetingNameChoice;
-    private TextView showStatsChoice;
-    private TextView showWeatherChoice;
+    private TvSwitchView showStatsChoice;
+    private TvSwitchView showWeatherChoice;
     private TextView weatherCityChoice;
-    private TextView ambientGlowChoice;
-    private TextView appGlowChoice;
-    private TextView libraryButtonChoice;
-    private TextView showLibraryPillChoice;
+    private TvSwitchView ambientGlowChoice;
+    private TvSwitchView appGlowChoice;
+    private TvSwitchView libraryButtonChoice;
+    private TvSwitchView showLibraryPillChoice;
     private TextView followThemeChoice;
     private TextView openOnStartChoice;
     private TextView sectionTitle;
-    private View settingsDockPanel;
+    private TextView contextualHintText;
     private android.widget.ScrollView settingsScroll;
     private TextView[] navItems;
     private View[] categoryPanels;
@@ -86,6 +101,8 @@ public final class LauncherSettingsActivity extends Activity {
     private int dockOpacity;
     private String clockFormat;
     private int idleClockMinutes;
+    private int clockStyle;
+    private String themePreset;
     private boolean animations;
     private boolean advancedEffects;
     private boolean dockBand;
@@ -136,6 +153,8 @@ public final class LauncherSettingsActivity extends Activity {
         dockOpacity = nearestDockOpacity(config.dockOpacity);
         clockFormat = config.clockFormat;
         idleClockMinutes = config.homeIdleClockMinutes;
+        clockStyle = Config.clockStyle(this);
+        themePreset = Config.themePreset(this);
         animations = config.animations;
         advancedEffects = config.animations && config.advancedEffects;
         dockBand = config.dockBand;
@@ -263,6 +282,22 @@ public final class LauncherSettingsActivity extends Activity {
                 changed();
                 refresh();
             });
+        }
+        int[] clockStyleIds = {R.id.clockStyleDefault, R.id.clockStyleFloating};
+        for (int i = 0; i < clockStyleIds.length; i++) {
+            final int value = i;
+            clockStyleChoices[i] = findViewById(clockStyleIds[i]);
+            clockStyleChoices[i].setOnClickListener(v -> {
+                if (clockStyle == value) return;
+                clockStyle = value;
+                choices.edit().putInt(Config.CLOCK_STYLE_KEY, value).apply();
+                changed();
+                refresh();
+            });
+        }
+        themePresetChoice = findViewById(R.id.themePresetChoice);
+        if (themePresetChoice != null) {
+            themePresetChoice.setOnClickListener(v -> showThemePresetDialog());
         }
         // Mirror text alignment without globally opting the launcher into RTL. Numeric rows
         // still need explicit ordering in Android's no-supportsRtl compatibility mode.
@@ -411,6 +446,20 @@ public final class LauncherSettingsActivity extends Activity {
             changed();
             refresh();
         });
+        settingsGlassBgImage = findViewById(R.id.settingsGlassBgImage);
+        settingsGlassScrim = findViewById(R.id.settingsGlassScrim);
+        settingsMainLayout = findViewById(R.id.settingsMainLayout);
+        settingsGlassBackdrop = Config.settingsGlassBackdrop(this);
+        settingsGlassBackdropChoice = findViewById(R.id.settingsGlassBackdropChoice);
+        if (settingsGlassBackdropChoice != null) {
+            settingsGlassBackdropChoice.setOnClickListener(v -> {
+                settingsGlassBackdrop = !settingsGlassBackdrop;
+                choices.edit().putBoolean(Config.SETTINGS_GLASS_BACKDROP_KEY, settingsGlassBackdrop).apply();
+                applySettingsGlassBackdrop();
+                refresh();
+            });
+        }
+        applySettingsGlassBackdrop();
         openOnStartChoice = findViewById(R.id.openOnStartChoice);
         View openOnStartRow = findViewById(R.id.openOnStartRow);
         if (config.openOnStartChoice) {
@@ -423,6 +472,8 @@ public final class LauncherSettingsActivity extends Activity {
             choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY)
                     .remove(Config.GRID_DENSITY_KEY)
                     .remove(Config.SPOTLIGHT_ELEMENTS_KEY).remove(Config.SPOTLIGHT_ELEMENTS_PREV_KEY)
+                    .remove(Config.THEME_PRESET_KEY).remove(Config.SKY_INTENSITY_KEY)
+                    .remove(Config.CLOCK_STYLE_KEY)
                     .remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
                     .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY)
@@ -434,7 +485,8 @@ public final class LauncherSettingsActivity extends Activity {
                     .remove(Config.WEATHER_LAT_KEY).remove(Config.WEATHER_LON_KEY)
                     .remove(Config.SPOTLIGHT_ENABLED_KEY)
                     .remove(Config.AMBIENT_GLOW_KEY).remove(Config.APP_GLOW_KEY)
-                    .remove(Config.LIBRARY_BUTTON_KEY).remove(Config.SHOW_LIBRARY_PILL_KEY).commit();
+                    .remove(Config.LIBRARY_BUTTON_KEY).remove(Config.SHOW_LIBRARY_PILL_KEY)
+                    .remove(Config.SETTINGS_GLASS_BACKDROP_KEY).commit();
             Config current = Config.load(this);
             columns = current.columns;
             gridDensity = current.gridDensity;
@@ -442,6 +494,8 @@ public final class LauncherSettingsActivity extends Activity {
             dockOpacity = nearestDockOpacity(current.dockOpacity);
             clockFormat = current.clockFormat;
             idleClockMinutes = current.homeIdleClockMinutes;
+            clockStyle = Config.clockStyle(this);
+            themePreset = Config.themePreset(this);
             animations = current.animations;
             advancedEffects = current.animations && current.advancedEffects;
             dockBand = current.dockBand;
@@ -457,6 +511,8 @@ public final class LauncherSettingsActivity extends Activity {
             appGlow = current.appGlow;
             libraryButton = current.libraryButton;
             showLibraryPill = current.showLibraryPill;
+            settingsGlassBackdrop = Config.settingsGlassBackdrop(this);
+            applySettingsGlassBackdrop();
             changed();
             refresh();
         });
@@ -466,7 +522,7 @@ public final class LauncherSettingsActivity extends Activity {
                 open(SystemSettings.intent(this, Settings.ACTION_SETTINGS)));
 
         sectionTitle = findViewById(R.id.sectionTitle);
-        settingsDockPanel = findViewById(R.id.settingsDockPanel);
+        contextualHintText = findViewById(R.id.contextualHintText);
         settingsScroll = findViewById(R.id.settingsScroll);
         versionChoice = findViewById(R.id.versionChoice);
         if (versionChoice != null) {
@@ -505,14 +561,20 @@ public final class LauncherSettingsActivity extends Activity {
         navItems[0].requestFocus();
     }
 
-    /** Highlights the whole inline row and subtly scales the focused pill so the remote cursor is unmistakable. */
+    /** Highlights the whole tvOS row inside each grouped card when any control in that row receives D-pad focus. */
     private void attachRowFocusHighlight(View panel) {
         if (!(panel instanceof android.view.ViewGroup)) return;
         android.view.ViewGroup group = (android.view.ViewGroup) panel;
         for (int i = 0; i < group.getChildCount(); i++) {
-            View row = group.getChildAt(i);
-            if (!(row instanceof android.view.ViewGroup)) continue;
-            bindFocusInsideRow(row, (android.view.ViewGroup) row);
+            View child = group.getChildAt(i);
+            if (!(child instanceof android.view.ViewGroup)) continue;
+            android.view.ViewGroup card = (android.view.ViewGroup) child;
+            for (int j = 0; j < card.getChildCount(); j++) {
+                View row = card.getChildAt(j);
+                if (row instanceof android.view.ViewGroup) {
+                    bindFocusInsideRow(row, (android.view.ViewGroup) row);
+                }
+            }
         }
     }
 
@@ -521,14 +583,13 @@ public final class LauncherSettingsActivity extends Activity {
             View child = container.getChildAt(i);
             if (child.isFocusable()) {
                 child.setOnFocusChangeListener((v, hasFocus) -> {
-                    v.setScaleX(hasFocus ? 1.03f : 1.0f);
-                    v.setScaleY(hasFocus ? 1.03f : 1.0f);
                     if (hasFocus) {
                         if (focusedSettingsRow != null && focusedSettingsRow != row) {
                             focusedSettingsRow.setBackground(null);
                         }
                         focusedSettingsRow = row;
-                        row.setBackgroundResource(R.drawable.settings_row_focused_bg);
+                        row.setBackgroundResource(R.drawable.settings_tvos_row_focused_bg);
+                        updateContextualHintForView(v);
                     } else {
                         row.post(() -> {
                             if (!row.hasFocus()) {
@@ -552,35 +613,233 @@ public final class LauncherSettingsActivity extends Activity {
             categoryPanels[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
         }
         if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
+        if (contextualHintText != null) {
+            contextualHintText.setText(categoryDefaultHint(index));
+        }
+    }
+
+    private String categoryDefaultHint(int index) {
+        switch (index) {
+            case 0: return "Personalize a grade, o dock e o destaque de foco da tela inicial.";
+            case 1: return "Configure capas em Full HD, elementos do Spotlight, serviços e chaves de API.";
+            case 2: return "Ajuste o relógio, protetor de tela, previsão do tempo e saudação no topo.";
+            case 3: return "Gerencie estatísticas, animações, efeitos visuais e atalhos da biblioteca.";
+            case 4: return "Restaure o padrão, altere o launcher inicial ou verifique atualizações.";
+            default: return getString(R.string.settings_footer_default);
+        }
+    }
+
+    private void updateContextualHintForView(View v) {
+        if (contextualHintText == null || v == null) return;
+        int id = v.getId();
+        String hint;
+        if (id == R.id.themePresetChoice) {
+            hint = "Aplica um estilo visual pronto do PureBoxTV com 1 clique (temas externos em config.json continuam compatíveis).";
+        } else if (id == R.id.columns4 || id == R.id.columns5 || id == R.id.columns6 || id == R.id.columns7) {
+            hint = "Define quantos aplicativos cabem horizontalmente em cada fileira da grade e do dock.";
+        } else if (id == R.id.densityComfortable || id == R.id.densityCompact || id == R.id.densityDense) {
+            hint = "Confortável (só dock), Compacta (dock + 1 fileira) ou Denso (dock + 2 fileiras).";
+        } else if (id == R.id.alwaysShowNamesChoice) {
+            hint = "Exibe o rótulo com o nome do aplicativo permanentemente abaixo de cada cartão.";
+        } else if (id == R.id.dockBandChoice) {
+            hint = "Exibe a cápsula visual destacando a fileira principal de aplicativos favoritos.";
+        } else if (id == R.id.dock100 || id == R.id.dock70 || id == R.id.dock50 || id == R.id.dock30) {
+            hint = "Ajusta a transparência da faixa do dock sobre a capa de fundo.";
+        } else if (id == R.id.dockGlassChoice) {
+            hint = "Aplica acabamento translúcido estilo vidro ao fundo da faixa do dock.";
+        } else if (id == R.id.ambientGlowChoice) {
+            hint = "Projeta um halo luminoso suave atrás do aplicativo selecionado no controle remoto.";
+        } else if (id == R.id.appGlowChoice) {
+            hint = "Substitui o brilho branco padrão pela cor dominante do aplicativo em foco.";
+        } else if (id == R.id.wallpaperChoice) {
+            hint = "Quando o Spotlight está ativo, as capas em Full HD substituem o papel de parede estático.";
+        } else if (id == R.id.spotlightEnabledChoice) {
+            hint = "Exibe recomendações de filmes e séries dos seus streamings diretamente no fundo da Home.";
+        } else if (id == R.id.elementsFull || id == R.id.elementsTitleOnly || id == R.id.elementsCoversOnly) {
+            hint = "Escolha se o Spotlight mostra título e sinopse, apenas títulos ou somente as capas limpas.";
+        } else if (id == R.id.spotlightServicesChoice) {
+            hint = "Clique para ativar ou desativar os catálogos de streaming exibidos no carrossel.";
+        } else if (id == R.id.spotlightWatchNextChoice) {
+            hint = "Integra os títulos em andamento dos aplicativos compatíveis no carrossel.";
+        } else if (id == R.id.tmdbApiKeyChoice) {
+            hint = "Chave principal obrigatória para recomendações, notas e capas em Full HD.";
+        } else if (id == R.id.fanartApiKeyChoice) {
+            hint = "Chave opcional para alternar artes de fundo extras de tempos em tempos.";
+        } else if (id == R.id.tvdbApiKeyChoice) {
+            hint = "Chave opcional complementar para metadados e capas alternativas de séries.";
+        } else if (id == R.id.clockSystem || id == R.id.clock12 || id == R.id.clock24) {
+            hint = "Define o formato de exibição da hora no topo esquerdo da tela inicial.";
+        } else if (id == R.id.idleClock5 || id == R.id.idleClock15 || id == R.id.idleClock30 || id == R.id.idleClock60 || id == R.id.idleClockOff) {
+            hint = "Tempo de inatividade para ativar o modo descanso minimalista com relógio.";
+        } else if (id == R.id.clockStyleDefault || id == R.id.clockStyleFloating) {
+            hint = "Padrão (relógio fixo com data) ou Flutuante (dígitos que flutuam suavemente para evitar burn-in).";
+        } else if (id == R.id.showWeatherChoice) {
+            hint = "Exibe temperatura e condição climática atual logo abaixo do relógio.";
+        } else if (id == R.id.weatherCityChoice) {
+            hint = "Define a cidade usada pela previsão Open-Meteo (ou automático por IP).";
+        } else if (id == R.id.showGreetingChoice) {
+            hint = "Mostra 'Bom dia', 'Boa tarde' ou 'Boa noite' acima do relógio.";
+        } else if (id == R.id.greetingNameChoice) {
+            hint = "Personaliza a saudação do topo exibindo o seu nome.";
+        } else if (id == R.id.showStatsChoice) {
+            hint = "Mostra um monitor discreto de uso de CPU, memória RAM e armazenamento no topo.";
+        } else if (id == R.id.animationsChoice) {
+            hint = "Habilita transições suaves ao navegar entre aplicativos e trocar capas do Spotlight.";
+        } else if (id == R.id.advancedChoice) {
+            hint = getString(R.string.advanced_effects_warning);
+        } else if (id == R.id.libraryButtonChoice) {
+            hint = "Adiciona um atalho rápido para todos os aplicativos instalados na barra superior.";
+        } else if (id == R.id.showLibraryPillChoice) {
+            hint = "Exibe o botão de acesso à Biblioteca completa ao final da grade de aplicativos.";
+        } else if (id == R.id.settingsGlassBackdropChoice) {
+            hint = getString(R.string.settings_glass_backdrop_sublabel);
+        } else if (id == R.id.followThemeChoice) {
+            hint = "Restaura o layout, o dock e as preferências para o padrão original do PureBoxTV.";
+        } else if (id == R.id.defaultHomeChoice) {
+            hint = "Abre o seletor de tela inicial padrão do Android TV.";
+        } else if (id == R.id.tvSettingsChoice) {
+            hint = "Acessa diretamente o menu nativo de configurações do Android TV.";
+        } else if (id == R.id.versionChoice) {
+            hint = "Consulta online no GitHub Releases se existe uma nova versão do PureBoxTV para download.";
+        } else {
+            hint = categoryDefaultHint(activeCategory);
+        }
+        contextualHintText.setText(hint);
     }
 
     private void focusFirstInPanel(View panel) {
-        if (!(panel instanceof android.view.ViewGroup)) return;
-        android.view.ViewGroup group = (android.view.ViewGroup) panel;
-        for (int i = 0; i < group.getChildCount(); i++) {
-            View child = group.getChildAt(i);
-            if (child.getVisibility() != View.VISIBLE) continue;
-            if (child.isFocusable()) {
-                child.requestFocus();
-                return;
-            }
-            if (child instanceof android.view.ViewGroup) {
-                android.view.ViewGroup inner = (android.view.ViewGroup) child;
-                for (int j = 0; j < inner.getChildCount(); j++) {
-                    View innerChild = inner.getChildAt(j);
-                    if (innerChild.getVisibility() == View.VISIBLE && innerChild.isFocusable()) {
-                        innerChild.requestFocus();
-                        return;
-                    }
-                }
+        View target = findFirstFocusable(panel);
+        if (target != null) target.requestFocus();
+    }
+
+    private View findFirstFocusable(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE) return null;
+        if (v.isFocusable() && v.isEnabled()) return v;
+        if (v instanceof android.view.ViewGroup) {
+            android.view.ViewGroup g = (android.view.ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                View found = findFirstFocusable(g.getChildAt(i));
+                if (found != null) return found;
             }
         }
+        return null;
     }
 
     private void reverseRow(TextView[] views) {
         LinearLayout row = (LinearLayout) views[0].getParent();
         row.removeAllViews();
         for (int i = views.length - 1; i >= 0; i--) row.addView(views[i]);
+    }
+
+    private void showThemePresetDialog() {
+        final float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.theme_preset_title);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(Math.round(6 * d), 0, Math.round(6 * d), Math.round(12 * d));
+        root.addView(title);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                .setView(root)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+
+        View initialFocus = null;
+        for (final LauncherTheme.Preset preset : LauncherTheme.PRESETS) {
+            boolean active = preset.id.equals(themePreset);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
+            row.setClickable(true);
+            row.setPadding(Math.round(14 * d), Math.round(10 * d), Math.round(14 * d), Math.round(10 * d));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = Math.round(6 * d);
+            row.setLayoutParams(rlp);
+
+            final android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(12 * d);
+            bg.setColor(active ? 0x24FFFFFF : 0x0FFFFFFF);
+            if (active) bg.setStroke(Math.max(1, Math.round(d)), 0x4D38BDF8);
+            row.setBackground(bg);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView nameTv = new TextView(this);
+            nameTv.setText(preset.nameRes);
+            nameTv.setTextColor(0xFFFFFFFF);
+            nameTv.setTextSize(13.5f);
+            nameTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            texts.addView(nameTv);
+
+            final TextView descTv = new TextView(this);
+            descTv.setText(preset.descRes);
+            descTv.setTextColor(0xFF94A3B8);
+            descTv.setTextSize(11f);
+            texts.addView(descTv);
+            row.addView(texts);
+
+            final TextView checkTv = new TextView(this);
+            checkTv.setText(active ? "✓" : "");
+            checkTv.setTextColor(0xFF38BDF8);
+            checkTv.setTextSize(15f);
+            checkTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            checkTv.setPadding(Math.round(10 * d), 0, 0, 0);
+            row.addView(checkTv);
+
+            row.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) {
+                    bg.setColor(0xFFFFFFFF);
+                    bg.setStroke(0, 0);
+                    nameTv.setTextColor(0xFF0F172A);
+                    descTv.setTextColor(0xFF334155);
+                    checkTv.setTextColor(0xFF0284C7);
+                } else {
+                    bg.setColor(active ? 0x24FFFFFF : 0x0FFFFFFF);
+                    bg.setStroke(active ? Math.max(1, Math.round(d)) : 0, active ? 0x4D38BDF8 : 0);
+                    nameTv.setTextColor(0xFFFFFFFF);
+                    descTv.setTextColor(0xFF94A3B8);
+                    checkTv.setTextColor(0xFF38BDF8);
+                }
+            });
+            row.setOnClickListener(v -> {
+                SharedPreferences.Editor ed = choices.edit();
+                LauncherTheme.apply(preset, ed);
+                ed.commit();
+                themePreset = preset.id;
+                gridDensity = preset.gridDensity;
+                spotlightEnabled = preset.spotlightEnabled;
+                spotlightElements = preset.spotlightElements;
+                dockBand = preset.dockBand;
+                dockOpacity = preset.dockOpacity;
+                dockGlass = preset.dockGlass;
+                ambientGlow = preset.ambientGlow;
+                showGreeting = preset.showGreeting;
+                changed();
+                refresh();
+                Toast.makeText(this, getString(R.string.theme_preset_applied, getString(preset.nameRes)), Toast.LENGTH_SHORT).show();
+                dialog.dismiss();
+            });
+            root.addView(row);
+            if (active || initialFocus == null) initialFocus = row;
+        }
+
+        dialog.show();
+        if (initialFocus != null) initialFocus.requestFocus();
     }
 
     private void showWallpaperPicker() {
@@ -698,17 +957,39 @@ public final class LauncherSettingsActivity extends Activity {
     }
 
     private void showApiKeyDialog(int titleRes, int savedToastRes, String prefKey, String defaultKey, String currentKey) {
-        float density = getResources().getDisplayMetrics().density;
-        AlertDialog.Builder builder = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog);
-        builder.setTitle(titleRes);
-        final EditText input = new EditText(this);
-        input.setText(currentKey);
-        input.setSingleLine(true);
-        input.setTextColor(Color.WHITE);
-        int pad = (int) (18 * density);
-        input.setPadding(pad, pad, pad, pad);
-        builder.setView(input);
-        builder.setPositiveButton(R.string.save, (d, which) -> {
+        final float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(titleRes);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(4 * d));
+        root.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(R.string.api_key_dialog_hint);
+        subtitle.setTextColor(0xFF94A3B8);
+        subtitle.setTextSize(11.5f);
+        subtitle.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(14 * d));
+        root.addView(subtitle);
+
+        final EditText input = createStyledDialogInput(currentKey, getString(R.string.api_key_not_set),
+                android.view.inputmethod.EditorInfo.IME_ACTION_DONE, d);
+        root.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                .setView(root)
+                .create();
+        anchorDialogTopThird(dialog, d, true);
+
+        final Runnable doSave = () -> {
             String key = input.getText().toString().trim();
             if (key.isEmpty() || defaultKey.equals(key)) {
                 choices.edit().remove(prefKey).apply();
@@ -718,66 +999,225 @@ public final class LauncherSettingsActivity extends Activity {
             changed();
             Toast.makeText(this, savedToastRes, Toast.LENGTH_SHORT).show();
             refresh();
+            dialog.dismiss();
+        };
+
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                doSave.run();
+                return true;
+            }
+            return false;
         });
-        builder.setNeutralButton(R.string.reset, (d, which) -> {
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(android.view.Gravity.END);
+        actions.setPadding(0, Math.round(16 * d), 0, 0);
+
+        TextView btnCancel = createDialogPillButton(getString(android.R.string.cancel), d);
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelLp.setMarginEnd(Math.round(8 * d));
+        actions.addView(btnCancel, cancelLp);
+
+        TextView btnReset = createDialogPillButton(getString(R.string.reset), d);
+        btnReset.setOnClickListener(v -> {
             choices.edit().remove(prefKey).apply();
             changed();
             Toast.makeText(this, savedToastRes, Toast.LENGTH_SHORT).show();
             refresh();
+            dialog.dismiss();
         });
-        builder.setNegativeButton(android.R.string.cancel, null);
-        AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        }
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        resetLp.setMarginEnd(Math.round(8 * d));
+        actions.addView(btnReset, resetLp);
+
+        TextView btnSave = createDialogPillButton(getString(R.string.save), d);
+        btnSave.setOnClickListener(v -> doSave.run());
+        actions.addView(btnSave);
+
+        root.addView(actions);
         dialog.show();
+        input.requestFocus();
     }
 
     private void showGreetingNameDialog() {
-        float density = getResources().getDisplayMetrics().density;
-        AlertDialog.Builder builder = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog);
-        builder.setTitle(R.string.greeting_name_label);
-        final EditText input = new EditText(this);
-        input.setText(greetingName);
-        input.setSingleLine(true);
-        input.setTextColor(Color.WHITE);
-        int pad = (int) (18 * density);
-        input.setPadding(pad, pad, pad, pad);
-        builder.setView(input);
-        builder.setPositiveButton(R.string.save, (d, which) -> {
+        final float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.greeting_name_label);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(4 * d));
+        root.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(R.string.greeting_name_dialog_hint);
+        subtitle.setTextColor(0xFF94A3B8);
+        subtitle.setTextSize(11.5f);
+        subtitle.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(14 * d));
+        root.addView(subtitle);
+
+        final EditText input = createStyledDialogInput(greetingName, getString(R.string.off),
+                android.view.inputmethod.EditorInfo.IME_ACTION_DONE, d);
+        root.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                .setView(root)
+                .create();
+        anchorDialogTopThird(dialog, d, true);
+
+        final Runnable doSave = () -> {
             greetingName = input.getText().toString().trim();
             choices.edit().putString(Config.GREETING_NAME_KEY, greetingName).apply();
             changed();
             refresh();
+            dialog.dismiss();
+        };
+
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                doSave.run();
+                return true;
+            }
+            return false;
         });
-        builder.setNeutralButton(R.string.reset, (d, which) -> {
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(android.view.Gravity.END);
+        actions.setPadding(0, Math.round(16 * d), 0, 0);
+
+        TextView btnCancel = createDialogPillButton(getString(android.R.string.cancel), d);
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelLp.setMarginEnd(Math.round(8 * d));
+        actions.addView(btnCancel, cancelLp);
+
+        TextView btnReset = createDialogPillButton(getString(R.string.reset), d);
+        btnReset.setOnClickListener(v -> {
             choices.edit().remove(Config.GREETING_NAME_KEY).apply();
             greetingName = Config.load(this).greetingName;
             changed();
             refresh();
+            dialog.dismiss();
         });
-        builder.setNegativeButton(android.R.string.cancel, null);
-        AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        }
+        LinearLayout.LayoutParams resetLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        resetLp.setMarginEnd(Math.round(8 * d));
+        actions.addView(btnReset, resetLp);
+
+        TextView btnSave = createDialogPillButton(getString(R.string.save), d);
+        btnSave.setOnClickListener(v -> doSave.run());
+        actions.addView(btnSave);
+
+        root.addView(actions);
         dialog.show();
+        input.requestFocus();
+    }
+
+    private EditText createStyledDialogInput(String value, String hint, int imeAction, float d) {
+        final EditText input = new EditText(this);
+        input.setText(value == null ? "" : value);
+        input.setSelection(input.getText().length());
+        input.setHint(hint);
+        input.setHintTextColor(0xFF64748B);
+        input.setSingleLine(true);
+        input.setTextColor(0xFFFFFFFF);
+        input.setTextSize(14f);
+        input.setImeOptions(imeAction);
+        input.setPadding(Math.round(14 * d), Math.round(11 * d), Math.round(14 * d), Math.round(11 * d));
+        final android.graphics.drawable.GradientDrawable inputBg = new android.graphics.drawable.GradientDrawable();
+        inputBg.setCornerRadius(12 * d);
+        inputBg.setColor(0x14FFFFFF);
+        inputBg.setStroke(Math.max(1, Math.round(d)), 0x33FFFFFF);
+        input.setBackground(inputBg);
+        input.setOnFocusChangeListener((v, hasFocus) -> {
+            inputBg.setColor(hasFocus ? 0x22FFFFFF : 0x14FFFFFF);
+            inputBg.setStroke(Math.max(1, Math.round((hasFocus ? 1.5f : 1f) * d)),
+                    hasFocus ? 0xFF38BDF8 : 0x33FFFFFF);
+        });
+        return input;
+    }
+
+    /** Anchors text-input dialogs in the top third of the screen so the TV virtual keyboard never covers them. */
+    private void anchorDialogTopThird(AlertDialog dialog, float d, boolean showKeyboard) {
+        if (dialog.getWindow() == null) return;
+        dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        if (showKeyboard) {
+            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        }
+        WindowManager.LayoutParams lp = dialog.getWindow().getAttributes();
+        lp.gravity = android.view.Gravity.TOP | android.view.Gravity.CENTER_HORIZONTAL;
+        lp.y = Math.round(28 * d);
+        dialog.getWindow().setAttributes(lp);
     }
 
     private void showWeatherCityDialog() {
-        float density = getResources().getDisplayMetrics().density;
-        AlertDialog.Builder builder = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog);
-        builder.setTitle(R.string.weather_city_label);
+        final float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.weather_city_label);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(4 * d));
+        root.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText(R.string.weather_city_summary);
+        subtitle.setTextColor(0xFF94A3B8);
+        subtitle.setTextSize(11.5f);
+        subtitle.setPadding(Math.round(4 * d), 0, Math.round(4 * d), Math.round(14 * d));
+        root.addView(subtitle);
+
         final EditText input = new EditText(this);
         input.setText(weatherCity);
+        input.setSelection(input.getText().length());
         input.setHint(R.string.weather_city_auto);
+        input.setHintTextColor(0xFF64748B);
         input.setSingleLine(true);
-        input.setTextColor(Color.WHITE);
-        int pad = (int) (18 * density);
-        input.setPadding(pad, pad, pad, pad);
-        builder.setView(input);
-        builder.setPositiveButton(R.string.weather_city_search, (d, which) -> {
+        input.setTextColor(0xFFFFFFFF);
+        input.setTextSize(14f);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        input.setPadding(Math.round(14 * d), Math.round(11 * d), Math.round(14 * d), Math.round(11 * d));
+        final android.graphics.drawable.GradientDrawable inputBg = new android.graphics.drawable.GradientDrawable();
+        inputBg.setCornerRadius(12 * d);
+        inputBg.setColor(0x14FFFFFF);
+        inputBg.setStroke(Math.max(1, Math.round(d)), 0x33FFFFFF);
+        input.setBackground(inputBg);
+        input.setOnFocusChangeListener((v, hasFocus) -> {
+            inputBg.setColor(hasFocus ? 0x22FFFFFF : 0x14FFFFFF);
+            inputBg.setStroke(Math.max(1, Math.round((hasFocus ? 1.5f : 1f) * d)),
+                    hasFocus ? 0xFF38BDF8 : 0x33FFFFFF);
+        });
+        root.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                .setView(root)
+                .create();
+        anchorDialogTopThird(dialog, d, true);
+
+        final Runnable doSearch = () -> {
             String query = input.getText().toString().trim();
+            dialog.dismiss();
             if (query.isEmpty()) {
                 clearWeatherCity();
                 return;
@@ -791,38 +1231,177 @@ public final class LauncherSettingsActivity extends Activity {
                 }
                 showWeatherCityResultsDialog(results);
             });
+        };
+
+        input.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+                    || actionId == android.view.inputmethod.EditorInfo.IME_ACTION_DONE) {
+                doSearch.run();
+                return true;
+            }
+            return false;
         });
-        builder.setNeutralButton(R.string.weather_city_auto, (d, which) -> clearWeatherCity());
-        builder.setNegativeButton(android.R.string.cancel, null);
-        AlertDialog dialog = builder.create();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
-        }
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(android.view.Gravity.END);
+        actions.setPadding(0, Math.round(16 * d), 0, 0);
+
+        TextView btnCancel = createDialogPillButton(getString(android.R.string.cancel), d);
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cancelLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        cancelLp.setMarginEnd(Math.round(8 * d));
+        actions.addView(btnCancel, cancelLp);
+
+        TextView btnAuto = createDialogPillButton(getString(R.string.weather_city_auto), d);
+        btnAuto.setOnClickListener(v -> {
+            clearWeatherCity();
+            dialog.dismiss();
+        });
+        LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        autoLp.setMarginEnd(Math.round(8 * d));
+        actions.addView(btnAuto, autoLp);
+
+        TextView btnSearch = createDialogPillButton(getString(R.string.weather_city_search), d);
+        btnSearch.setOnClickListener(v -> doSearch.run());
+        actions.addView(btnSearch);
+
+        root.addView(actions);
         dialog.show();
+        input.requestFocus();
     }
 
     private void showWeatherCityResultsDialog(List<WeatherManager.CityOption> results) {
-        String[] labels = new String[results.size()];
-        for (int i = 0; i < results.size(); i++) {
-            labels[i] = results.get(i).pickerLabel();
+        final float d = getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        root.setPadding(pad, pad, pad, pad);
+
+        TextView title = new TextView(this);
+        title.setText(R.string.weather_city_pick_title);
+        title.setTextColor(0xFFFFFFFF);
+        title.setTextSize(17f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(Math.round(6 * d), 0, Math.round(6 * d), Math.round(12 * d));
+        root.addView(title);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                .setView(root)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
         }
-        final int[] selected = {0};
-        new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
-                .setTitle(R.string.weather_city_pick_title)
-                .setSingleChoiceItems(labels, 0, (d, which) -> selected[0] = which)
-                .setPositiveButton(R.string.save, (d, which) -> {
-                    WeatherManager.CityOption chosen = results.get(selected[0]);
-                    weatherCity = chosen.savedLabel();
-                    choices.edit()
-                            .putString(Config.WEATHER_CITY_KEY, weatherCity)
-                            .putLong(Config.WEATHER_LAT_KEY, Double.doubleToRawLongBits(chosen.lat))
-                            .putLong(Config.WEATHER_LON_KEY, Double.doubleToRawLongBits(chosen.lon))
-                            .apply();
-                    changed();
-                    refresh();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+
+        View initialFocus = null;
+        for (final WeatherManager.CityOption option : results) {
+            final boolean active = option.savedLabel().equalsIgnoreCase(weatherCity);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
+            row.setClickable(true);
+            row.setPadding(Math.round(14 * d), Math.round(10 * d), Math.round(14 * d), Math.round(10 * d));
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            rlp.bottomMargin = Math.round(6 * d);
+            row.setLayoutParams(rlp);
+
+            final android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(12 * d);
+            bg.setColor(active ? 0x24FFFFFF : 0x0FFFFFFF);
+            if (active) bg.setStroke(Math.max(1, Math.round(d)), 0x4D38BDF8);
+            row.setBackground(bg);
+
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+            final TextView nameTv = new TextView(this);
+            nameTv.setText(option.name);
+            nameTv.setTextColor(0xFFFFFFFF);
+            nameTv.setTextSize(13.5f);
+            nameTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            texts.addView(nameTv);
+
+            StringBuilder region = new StringBuilder();
+            if (!option.admin1.isEmpty() && !option.admin1.equalsIgnoreCase(option.name)) {
+                region.append(option.admin1);
+            }
+            if (!option.country.isEmpty()) {
+                if (region.length() > 0) region.append(", ");
+                region.append(option.country);
+            }
+            final TextView subTv = new TextView(this);
+            subTv.setText(region.length() > 0 ? region.toString() : option.pickerLabel());
+            subTv.setTextColor(0xFF94A3B8);
+            subTv.setTextSize(11f);
+            texts.addView(subTv);
+            row.addView(texts);
+
+            final TextView checkTv = new TextView(this);
+            checkTv.setText(active ? "✓" : "");
+            checkTv.setTextColor(0xFF38BDF8);
+            checkTv.setTextSize(15f);
+            checkTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            checkTv.setPadding(Math.round(10 * d), 0, 0, 0);
+            row.addView(checkTv);
+
+            row.setOnFocusChangeListener((v, hasFocus) -> {
+                if (hasFocus) {
+                    bg.setColor(0xFFFFFFFF);
+                    bg.setStroke(0, 0);
+                    nameTv.setTextColor(0xFF0F172A);
+                    subTv.setTextColor(0xFF334155);
+                    checkTv.setTextColor(0xFF0284C7);
+                } else {
+                    bg.setColor(active ? 0x24FFFFFF : 0x0FFFFFFF);
+                    bg.setStroke(active ? Math.max(1, Math.round(d)) : 0, active ? 0x4D38BDF8 : 0);
+                    nameTv.setTextColor(0xFFFFFFFF);
+                    subTv.setTextColor(0xFF94A3B8);
+                    checkTv.setTextColor(0xFF38BDF8);
+                }
+            });
+            row.setOnClickListener(v -> {
+                weatherCity = option.savedLabel();
+                choices.edit()
+                        .putString(Config.WEATHER_CITY_KEY, weatherCity)
+                        .putLong(Config.WEATHER_LAT_KEY, Double.doubleToRawLongBits(option.lat))
+                        .putLong(Config.WEATHER_LON_KEY, Double.doubleToRawLongBits(option.lon))
+                        .apply();
+                changed();
+                refresh();
+                dialog.dismiss();
+            });
+            listBox.addView(row);
+            if (active || initialFocus == null) initialFocus = row;
+        }
+
+        scroll.addView(listBox);
+        int maxListH = Math.round(Math.min(results.size() * 62, 320) * d);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, maxListH));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(android.view.Gravity.END);
+        actions.setPadding(0, Math.round(12 * d), 0, 0);
+        TextView btnCancel = createDialogPillButton(getString(android.R.string.cancel), d);
+        btnCancel.setOnClickListener(v -> dialog.dismiss());
+        actions.addView(btnCancel);
+        root.addView(actions);
+
+        dialog.show();
+        if (initialFocus != null) initialFocus.requestFocus();
     }
 
     private void clearWeatherCity() {
@@ -874,7 +1453,12 @@ public final class LauncherSettingsActivity extends Activity {
         for (int i = 0; i < idleClockChoices.length; i++) {
             idleClockChoices[i].setSelected(idleClockMinutes == IDLE_CLOCK_MINUTES[i]);
         }
-        applyDockPanelStyle();
+        for (int i = 0; i < clockStyleChoices.length; i++) {
+            if (clockStyleChoices[i] != null) clockStyleChoices[i].setSelected(clockStyle == i);
+        }
+        if (themePresetChoice != null) {
+            themePresetChoice.setText(LauncherTheme.byId(themePreset).nameRes);
+        }
         setTogglePill(animationsChoice, animations);
         setTogglePill(advancedChoice, advancedEffects);
         setPillDisabled(advancedChoice, !animations);
@@ -915,6 +1499,7 @@ public final class LauncherSettingsActivity extends Activity {
         setTogglePill(appGlowChoice, appGlow);
         setTogglePill(libraryButtonChoice, libraryButton);
         setTogglePill(showLibraryPillChoice, showLibraryPill);
+        setTogglePill(settingsGlassBackdropChoice, settingsGlassBackdrop);
         openOnStartChoice.setText(openOnStartLabel());
         followThemeChoice.setSelected(false);
         setPillDisabled(followThemeChoice, !hasOnTvChoices());
@@ -929,39 +1514,17 @@ public final class LauncherSettingsActivity extends Activity {
         pill.setAlpha(disabled ? 0.35f : 1f);
     }
 
-    private void setTogglePill(TextView pill, boolean on) {
-        pill.setText(getString(on ? R.string.on : R.string.off));
-        pill.setSelected(on);
-    }
-
-    /** Styles the right-hand container identically to the Home screen's DockDecoration (glass & dock_opacity). */
-    private void applyDockPanelStyle() {
-        if (settingsDockPanel == null) return;
-        float density = getResources().getDisplayMetrics().density;
-        float scale = Math.max(0, Math.min(100, dockOpacity)) / 100f;
-        android.graphics.drawable.GradientDrawable bg;
-        if (dockGlass) {
-            int topAlpha = Math.max(0x0A, Math.round(0x58 * scale));
-            int bottomAlpha = Math.max(0x05, Math.round(0x28 * scale));
-            bg = new android.graphics.drawable.GradientDrawable(
-                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[] { (topAlpha << 24) | 0xFFFFFF, (bottomAlpha << 24) | 0xD8E0E8 });
-        } else {
-            int alpha = Math.round(dockOpacity * 2.55f);
-            bg = new android.graphics.drawable.GradientDrawable();
-            bg.setColor((alpha << 24) | 0x1A1E24);
-        }
-        bg.setCornerRadius(26f * density);
-        int baseEdgeAlpha = dockGlass ? 0x66 : 0x33;
-        int edgeAlpha = Math.max(0x10, Math.round(baseEdgeAlpha * scale));
-        bg.setStroke(Math.max(1, Math.round(density)), (edgeAlpha << 24) | 0xFFFFFF);
-        settingsDockPanel.setBackground(bg);
+    private void setTogglePill(TvSwitchView toggle, boolean on) {
+        if (toggle != null) toggle.setChecked(on);
     }
 
     private boolean hasOnTvChoices() {
         return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
                 || choices.contains(Config.GRID_DENSITY_KEY)
                 || choices.contains(Config.SPOTLIGHT_ELEMENTS_KEY)
+                || choices.contains(Config.THEME_PRESET_KEY)
+                || choices.contains(Config.SKY_INTENSITY_KEY)
+                || choices.contains(Config.CLOCK_STYLE_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
                 || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(Config.IDLE_CLOCK_MINUTES_KEY)
@@ -974,7 +1537,8 @@ public final class LauncherSettingsActivity extends Activity {
                 || choices.contains(Config.SPOTLIGHT_SHOW_WATCH_NEXT_KEY)
                 || choices.contains(Config.SPOTLIGHT_DISABLED_SERVICES_KEY)
                 || choices.contains(Config.AMBIENT_GLOW_KEY) || choices.contains(Config.APP_GLOW_KEY)
-                || choices.contains(Config.LIBRARY_BUTTON_KEY) || choices.contains(Config.SHOW_LIBRARY_PILL_KEY);
+                || choices.contains(Config.LIBRARY_BUTTON_KEY) || choices.contains(Config.SHOW_LIBRARY_PILL_KEY)
+                || choices.contains(Config.SETTINGS_GLASS_BACKDROP_KEY);
     }
 
     private void updateSpotlightServicesSummary() {
@@ -986,26 +1550,25 @@ public final class LauncherSettingsActivity extends Activity {
         for (SpotlightManager.ServiceOption opt : detectedVideoServices) {
             if (!disabled.contains(opt.key)) active.add(opt);
         }
+        spotlightServicesChoice.setSelected(false);
         if (active.isEmpty()) {
-            spotlightServicesChoice.setSelected(false);
             TextView none = new TextView(this);
             none.setText(R.string.spotlight_services_none);
-            none.setTextColor(0xFFFFFFFF);
-            none.setTextSize(12.5f);
+            none.setTextColor(0xFF94A3B8);
+            none.setTextSize(12f);
             none.setSingleLine(true);
             spotlightServicesChoice.addView(none);
             return;
         }
-        spotlightServicesChoice.setSelected(true);
-        int badgeSize = Math.round(16 * d);
-        int gap = Math.round(3 * d);
-        float radius = 4 * d;
+        int badgeSize = Math.round(19 * d);
+        int gap = Math.round(4 * d);
+        float radius = 5 * d;
         for (int i = 0; i < active.size(); i++) {
             SpotlightManager.ServiceOption opt = active.get(i);
             TextView badge = new TextView(this);
             badge.setText(SpotlightManager.badgeLetterForService(opt.key, opt.label));
             badge.setTextColor(0xFFFFFFFF);
-            badge.setTextSize(9.5f);
+            badge.setTextSize(10f);
             badge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             badge.setGravity(android.view.Gravity.CENTER);
             badge.setIncludeFontPadding(false);
@@ -1034,22 +1597,116 @@ public final class LauncherSettingsActivity extends Activity {
                     return;
                 }
                 if (info.isNewer) {
-                    new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
-                            .setTitle(R.string.update_available_title)
-                            .setMessage(getString(R.string.update_available_message,
+                    showStyledUpdateDialog(
+                            true,
+                            getString(R.string.update_available_title),
+                            "PureBoxTV " + UpdateChecker.displayVersion(info.tagName),
+                            getString(R.string.update_available_message,
                                     UpdateChecker.displayVersion(info.tagName),
-                                    UpdateChecker.displayVersion(currentVer)))
-                            .setPositiveButton(R.string.update_open_browser, (d, which) ->
-                                    open(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(info.htmlUrl))))
-                            .setNegativeButton(android.R.string.cancel, null)
-                            .show();
+                                    UpdateChecker.displayVersion(currentVer)),
+                            info.htmlUrl);
                 } else {
-                    Toast.makeText(this,
+                    showStyledUpdateDialog(
+                            false,
+                            getString(R.string.update_up_to_date_title),
+                            "PureBoxTV " + UpdateChecker.displayVersion(currentVer),
                             getString(R.string.update_up_to_date, UpdateChecker.displayVersion(currentVer)),
-                            Toast.LENGTH_LONG).show();
+                            null);
                 }
             });
         }, "purebox-update-check").start();
+    }
+
+    private void showStyledUpdateDialog(boolean isNewer, String titleText, String subtitleText, String bodyText, final String downloadUrl) {
+        float d = getResources().getDisplayMetrics().density;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        box.setPadding(pad, pad, pad, pad);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+        TextView icon = new TextView(this);
+        icon.setText(isNewer ? "↓" : "✓");
+        icon.setTextSize(16f);
+        icon.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        icon.setGravity(android.view.Gravity.CENTER);
+        icon.setTextColor(isNewer ? 0xFF38BDF8 : 0xFF34D399);
+        android.graphics.drawable.GradientDrawable circle = new android.graphics.drawable.GradientDrawable();
+        circle.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        circle.setColor(isNewer ? 0x330EA5E9 : 0x3310B981);
+        icon.setBackground(circle);
+        int iconSize = Math.round(36 * d);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(iconSize, iconSize);
+        iconLp.setMarginEnd(Math.round(12 * d));
+        header.addView(icon, iconLp);
+
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        TextView titleTv = new TextView(this);
+        titleTv.setText(titleText);
+        titleTv.setTextColor(0xFFFFFFFF);
+        titleTv.setTextSize(15f);
+        titleTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        titles.addView(titleTv);
+
+        TextView subTv = new TextView(this);
+        subTv.setText(subtitleText);
+        subTv.setTextColor(isNewer ? 0xFF7DD3FC : 0xFF94A3B8);
+        subTv.setTextSize(11.5f);
+        titles.addView(subTv);
+        header.addView(titles);
+        box.addView(header);
+
+        TextView bodyTv = new TextView(this);
+        bodyTv.setText(bodyText);
+        bodyTv.setTextColor(0xFFCBD5E1);
+        bodyTv.setTextSize(12.5f);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        bodyLp.topMargin = Math.round(14 * d);
+        bodyLp.bottomMargin = Math.round(18 * d);
+        box.addView(bodyTv, bodyLp);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setGravity(android.view.Gravity.END);
+
+        final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
+                .setView(box)
+                .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
+
+        if (isNewer) {
+            TextView btnLater = createDialogPillButton(getString(R.string.update_available_not_now), d);
+            btnLater.setOnClickListener(v -> dialog.dismiss());
+            LinearLayout.LayoutParams lpLater = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lpLater.setMarginEnd(Math.round(8 * d));
+            actions.addView(btnLater, lpLater);
+
+            TextView btnDownload = createDialogPillButton(getString(R.string.update_open_browser), d);
+            btnDownload.setOnClickListener(v -> {
+                dialog.dismiss();
+                open(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(downloadUrl)));
+            });
+            actions.addView(btnDownload);
+            box.addView(actions);
+            dialog.show();
+            btnDownload.requestFocus();
+        } else {
+            TextView btnOk = createDialogPillButton(getString(android.R.string.ok), d);
+            btnOk.setOnClickListener(v -> dialog.dismiss());
+            actions.addView(btnOk);
+            box.addView(actions);
+            dialog.show();
+            btnOk.requestFocus();
+        }
     }
 
     private void showSpotlightServicesDialog() {
@@ -1065,18 +1722,21 @@ public final class LauncherSettingsActivity extends Activity {
         }
 
         final float d = getResources().getDisplayMetrics().density;
-        final int padH = Math.round(18 * d);
-        final int padV = Math.round(12 * d);
+        final int padH = Math.round(14 * d);
+        final int padV = Math.round(10 * d);
 
         android.widget.LinearLayout root = new android.widget.LinearLayout(this);
         root.setOrientation(android.widget.LinearLayout.VERTICAL);
-        root.setPadding(Math.round(22 * d), Math.round(18 * d), Math.round(22 * d), Math.round(18 * d));
+        root.setBackgroundResource(R.drawable.settings_update_dialog_bg);
+        int pad = Math.round(20 * d);
+        root.setPadding(pad, pad, pad, pad);
 
         TextView title = new TextView(this);
         title.setText(R.string.spotlight_services_title);
         title.setTextColor(0xFFFFFFFF);
-        title.setTextSize(19);
-        title.setPadding(Math.round(6 * d), 0, Math.round(6 * d), Math.round(14 * d));
+        title.setTextSize(17f);
+        title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        title.setPadding(Math.round(6 * d), 0, Math.round(6 * d), Math.round(12 * d));
         root.addView(title);
 
         android.widget.ScrollView scroll = new android.widget.ScrollView(this);
@@ -1086,13 +1746,9 @@ public final class LauncherSettingsActivity extends Activity {
         android.widget.LinearLayout listBox = new android.widget.LinearLayout(this);
         listBox.setOrientation(android.widget.LinearLayout.VERTICAL);
 
-        final android.graphics.drawable.GradientDrawable[] rowBgs = new android.graphics.drawable.GradientDrawable[detectedVideoServices.size()];
-        final TextView[] nameViews = new TextView[detectedVideoServices.size()];
-        final TextView[] stateViews = new TextView[detectedVideoServices.size()];
-        final android.graphics.drawable.GradientDrawable[] badgeBgs = new android.graphics.drawable.GradientDrawable[detectedVideoServices.size()];
-
         final Runnable[] styleRow = new Runnable[detectedVideoServices.size()];
         final android.widget.LinearLayout[] rows = new android.widget.LinearLayout[detectedVideoServices.size()];
+        final int badgeSize = Math.round(24 * d);
 
         for (int i = 0; i < detectedVideoServices.size(); i++) {
             final int idx = i;
@@ -1111,41 +1767,61 @@ public final class LauncherSettingsActivity extends Activity {
             rowLp.bottomMargin = Math.round(6 * d);
             row.setLayoutParams(rowLp);
 
-            android.graphics.drawable.GradientDrawable rowBg = new android.graphics.drawable.GradientDrawable();
+            final android.graphics.drawable.GradientDrawable rowBg = new android.graphics.drawable.GradientDrawable();
             rowBg.setCornerRadius(12 * d);
             row.setBackground(rowBg);
-            rowBgs[i] = rowBg;
 
-            TextView nameTv = new TextView(this);
+            // Colored service mini-badge on the left
+            TextView iconBadge = new TextView(this);
+            iconBadge.setText(SpotlightManager.badgeLetterForService(opt.key, opt.label));
+            iconBadge.setTextColor(0xFFFFFFFF);
+            iconBadge.setTextSize(11.5f);
+            iconBadge.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            iconBadge.setGravity(android.view.Gravity.CENTER);
+            iconBadge.setIncludeFontPadding(false);
+            android.graphics.drawable.GradientDrawable iconBg = new android.graphics.drawable.GradientDrawable();
+            iconBg.setCornerRadius(6 * d);
+            iconBg.setColor(SpotlightManager.badgeColorForService(opt.key));
+            iconBadge.setBackground(iconBg);
+            LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(badgeSize, badgeSize);
+            iconLp.setMarginEnd(Math.round(12 * d));
+            row.addView(iconBadge, iconLp);
+
+            final TextView nameTv = new TextView(this);
             nameTv.setText(opt.label);
-            nameTv.setTextSize(15);
+            nameTv.setTextSize(13.5f);
+            nameTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             nameTv.setLayoutParams(new android.widget.LinearLayout.LayoutParams(
                     0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            nameViews[i] = nameTv;
             row.addView(nameTv);
 
-            TextView stateTv = new TextView(this);
-            stateTv.setTextSize(12.5f);
-            stateTv.setPadding(Math.round(12 * d), Math.round(4 * d), Math.round(12 * d), Math.round(4 * d));
-            android.graphics.drawable.GradientDrawable badgeBg = new android.graphics.drawable.GradientDrawable();
-            badgeBg.setCornerRadius(100 * d);
-            stateTv.setBackground(badgeBg);
-            stateViews[i] = stateTv;
-            badgeBgs[i] = badgeBg;
+            final TextView stateTv = new TextView(this);
+            stateTv.setTextSize(11.5f);
+            stateTv.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            stateTv.setPadding(Math.round(11 * d), Math.round(4 * d), Math.round(11 * d), Math.round(4 * d));
+            final android.graphics.drawable.GradientDrawable stateBg = new android.graphics.drawable.GradientDrawable();
+            stateBg.setCornerRadius(100 * d);
+            stateTv.setBackground(stateBg);
             row.addView(stateTv);
 
             styleRow[i] = () -> {
                 boolean focused = row.hasFocus();
                 boolean on = checked[idx];
-                rowBg.setColor(focused ? 0xFFFFFFFF : 0x18FFFFFF);
-                nameTv.setTextColor(focused ? 0xFF111111 : (on ? 0xFFFFFFFF : 0x80FFFFFF));
-                stateTv.setText(on ? R.string.on : R.string.off);
+                iconBadge.setAlpha(on ? 1f : 0.45f);
                 if (focused) {
-                    badgeBg.setColor(on ? 0xFF111111 : 0x26000000);
-                    stateTv.setTextColor(on ? 0xFFFFFFFF : 0xFF444444);
+                    rowBg.setColor(0xFFFFFFFF);
+                    rowBg.setStroke(0, 0);
+                    nameTv.setTextColor(0xFF0F172A);
+                    stateTv.setText(on ? R.string.on : R.string.off);
+                    stateBg.setColor(on ? 0xFF0F172A : 0x1F0F172A);
+                    stateTv.setTextColor(on ? 0xFFFFFFFF : 0xFF475569);
                 } else {
-                    badgeBg.setColor(on ? 0x334ADE80 : 0x1AFFFFFF);
-                    stateTv.setTextColor(on ? 0xFF86EFAC : 0x80FFFFFF);
+                    rowBg.setColor(on ? 0x1EFFFFFF : 0x0DFFFFFF);
+                    rowBg.setStroke(on ? Math.max(1, Math.round(d)) : 0, on ? 0x4038BDF8 : 0);
+                    nameTv.setTextColor(on ? 0xFFFFFFFF : 0xFF94A3B8);
+                    stateTv.setText(on ? R.string.on : R.string.off);
+                    stateBg.setColor(on ? 0x2E38BDF8 : 0x14FFFFFF);
+                    stateTv.setTextColor(on ? 0xFF7DD3FC : 0xFF94A3B8);
                 }
             };
             styleRow[i].run();
@@ -1160,8 +1836,7 @@ public final class LauncherSettingsActivity extends Activity {
         }
 
         scroll.addView(listBox);
-        // Cap scroll height so the dialog stays compact on 1080p TV screens
-        int maxListH = Math.round(Math.min(detectedVideoServices.size() * 54, 340) * d);
+        int maxListH = Math.round(Math.min(detectedVideoServices.size() * 52, 320) * d);
         scrollLp.height = maxListH;
         scrollLp.weight = 0f;
         root.addView(scroll, scrollLp);
@@ -1174,13 +1849,16 @@ public final class LauncherSettingsActivity extends Activity {
         final AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_PureBoxDialog)
                 .setView(root)
                 .create();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+        }
 
         TextView btnCancel = createDialogPillButton(getString(android.R.string.cancel), d);
         btnCancel.setOnClickListener(v -> dialog.dismiss());
         android.widget.LinearLayout.LayoutParams cancelLp = new android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
-        cancelLp.setMarginEnd(Math.round(10 * d));
+        cancelLp.setMarginEnd(Math.round(8 * d));
         actions.addView(btnCancel, cancelLp);
 
         TextView btnSave = createDialogPillButton(getString(R.string.save), d);
@@ -1199,6 +1877,109 @@ public final class LauncherSettingsActivity extends Activity {
 
         dialog.show();
         if (rows.length > 0) rows[0].requestFocus();
+    }
+
+    private void applySettingsGlassBackdrop() {
+        if (settingsGlassBgImage == null || settingsGlassScrim == null || settingsMainLayout == null) return;
+        if (!settingsGlassBackdrop) {
+            settingsGlassBgImage.setVisibility(View.GONE);
+            settingsGlassScrim.setVisibility(View.GONE);
+            settingsMainLayout.setBackgroundResource(R.drawable.settings_screen_bg);
+            return;
+        }
+        if (cachedGlassBitmap == null || cachedGlassBitmap.isRecycled()) {
+            android.graphics.Bitmap src = liveBackdropSource == null ? null : liveBackdropSource.get();
+            if (src != null && !src.isRecycled()) {
+                cachedGlassBitmap = createFrostedGlassBitmap(src);
+            }
+        }
+        if (cachedGlassBitmap != null && !cachedGlassBitmap.isRecycled()) {
+            settingsGlassBgImage.setImageBitmap(cachedGlassBitmap);
+            settingsGlassBgImage.setVisibility(View.VISIBLE);
+            settingsGlassScrim.setVisibility(View.VISIBLE);
+            settingsMainLayout.setBackgroundColor(Color.TRANSPARENT);
+        } else {
+            settingsGlassBgImage.setVisibility(View.GONE);
+            settingsGlassScrim.setVisibility(View.GONE);
+            settingsMainLayout.setBackgroundResource(R.drawable.settings_screen_bg);
+        }
+    }
+
+    /** Creates a lightweight 160x90 frosted-glass blurred copy (~57 KB RAM, ~2ms CPU) safe for HARDWARE bitmaps. */
+    private static android.graphics.Bitmap createFrostedGlassBitmap(android.graphics.Bitmap src) {
+        android.graphics.Bitmap soft = null;
+        try {
+            android.graphics.Bitmap working = src;
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O
+                    && src.getConfig() == android.graphics.Bitmap.Config.HARDWARE) {
+                soft = src.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                working = soft;
+            }
+            if (working == null || working.isRecycled()) return null;
+            final int w = 160;
+            final int h = 90;
+            android.graphics.Bitmap scaled = android.graphics.Bitmap.createScaledBitmap(working, w, h, true);
+            android.graphics.Bitmap out = scaled.getConfig() == android.graphics.Bitmap.Config.ARGB_8888 && scaled.isMutable()
+                    ? scaled
+                    : scaled.copy(android.graphics.Bitmap.Config.ARGB_8888, true);
+            if (out != scaled && scaled != working) scaled.recycle();
+            fastBoxBlur(out, 4);
+            fastBoxBlur(out, 3);
+            fastBoxBlur(out, 2);
+            return out;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (soft != null && !soft.isRecycled()) soft.recycle();
+        }
+    }
+
+    private static void fastBoxBlur(android.graphics.Bitmap bmp, int radius) {
+        if (bmp == null || radius < 1) return;
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int[] pix = new int[w * h];
+        int[] tmp = new int[w * h];
+        bmp.getPixels(pix, 0, w, 0, 0, w, h);
+        int div = radius * 2 + 1;
+        // Horizontal pass
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            int rSum = 0, gSum = 0, bSum = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int c = pix[row + Math.max(0, Math.min(w - 1, i))];
+                rSum += (c >> 16) & 0xFF;
+                gSum += (c >> 8) & 0xFF;
+                bSum += c & 0xFF;
+            }
+            for (int x = 0; x < w; x++) {
+                tmp[row + x] = 0xFF000000 | ((rSum / div) << 16) | ((gSum / div) << 8) | (bSum / div);
+                int addC = pix[row + Math.min(w - 1, x + radius + 1)];
+                int subC = pix[row + Math.max(0, x - radius)];
+                rSum += ((addC >> 16) & 0xFF) - ((subC >> 16) & 0xFF);
+                gSum += ((addC >> 8) & 0xFF) - ((subC >> 8) & 0xFF);
+                bSum += (addC & 0xFF) - (subC & 0xFF);
+            }
+        }
+        // Vertical pass
+        for (int x = 0; x < w; x++) {
+            int rSum = 0, gSum = 0, bSum = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int c = tmp[Math.max(0, Math.min(h - 1, i)) * w + x];
+                rSum += (c >> 16) & 0xFF;
+                gSum += (c >> 8) & 0xFF;
+                bSum += c & 0xFF;
+            }
+            for (int y = 0; y < h; y++) {
+                pix[y * w + x] = 0xFF000000 | ((rSum / div) << 16) | ((gSum / div) << 8) | (bSum / div);
+                int addC = tmp[Math.min(h - 1, y + radius + 1) * w + x];
+                int subC = tmp[Math.max(0, y - radius) * w + x];
+                rSum += ((addC >> 16) & 0xFF) - ((subC >> 16) & 0xFF);
+                gSum += ((addC >> 8) & 0xFF) - ((subC >> 8) & 0xFF);
+                bSum += (addC & 0xFF) - (subC & 0xFF);
+            }
+        }
+        bmp.setPixels(pix, 0, w, 0, 0, w, h);
     }
 
     private TextView createDialogPillButton(String text, float d) {
@@ -1225,6 +2006,16 @@ public final class LauncherSettingsActivity extends Activity {
         if (key == null || key.isEmpty()) return getString(R.string.api_key_not_set);
         if (key.length() <= 4) return "••••";
         return "••••••••" + key.substring(key.length() - 4);
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (settingsGlassBgImage != null) settingsGlassBgImage.setImageDrawable(null);
+        if (cachedGlassBitmap != null && !cachedGlassBitmap.isRecycled()) {
+            cachedGlassBitmap.recycle();
+        }
+        cachedGlassBitmap = null;
+        super.onDestroy();
     }
 
     private void open(Intent intent) {

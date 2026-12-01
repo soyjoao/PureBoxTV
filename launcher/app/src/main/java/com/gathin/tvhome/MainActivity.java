@@ -1202,6 +1202,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         String action = intent.getAction();
         if (ACTION_LAUNCHER_SETTINGS.equals(action)) {
             setIntent(new Intent(Intent.ACTION_MAIN));
+            LauncherSettingsActivity.setLiveBackdropSource(activeBackdropBitmap());
             startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
             return true;
         }
@@ -4747,7 +4748,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         addInputRow(rows, popup, R.drawable.ic_swap_vert, getString(R.string.reorder), -1, this::toggleReorder);
         if (launcherSettingsButton) {
             addInputRow(rows, popup, R.drawable.ic_home_settings_pill, getString(R.string.launcher_settings), -1,
-                    () -> startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST));
+                    () -> {
+                        LauncherSettingsActivity.setLiveBackdropSource(activeBackdropBitmap());
+                        startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
+                    });
         } else {
             addInputRow(rows, popup, R.drawable.ic_settings, getString(R.string.settings), -1,
                     () -> open(systemIntent(Settings.ACTION_SETTINGS)));
@@ -4760,7 +4764,20 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /** Opens the unified quick settings panel (same menu for the Settings pill and the remote's Menu button). */
     private void showSettingsMenu() {
+        LauncherSettingsActivity.setLiveBackdropSource(activeBackdropBitmap());
         startActivity(new Intent(this, QuickSettingsActivity.class));
+    }
+
+    private Bitmap activeBackdropBitmap() {
+        if (heroArt != null && heroArt.getVisibility() == View.VISIBLE
+                && currentSpotlightBitmap != null && !currentSpotlightBitmap.isRecycled()) {
+            return currentSpotlightBitmap;
+        }
+        if (wallpaperPlayer != null) {
+            Bitmap wp = wallpaperPlayer.currentBitmap();
+            if (wp != null && !wp.isRecycled()) return wp;
+        }
+        return null;
     }
 
     /** A tile configured with launch_actions "input:<id>" (config.xml): switch to that TV input directly,

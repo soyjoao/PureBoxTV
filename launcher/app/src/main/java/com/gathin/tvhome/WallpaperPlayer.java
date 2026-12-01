@@ -51,6 +51,10 @@ final class WallpaperPlayer {
     private final int dimColor;
     /** The picture on screen, released once the next one has been drawn. */
     private Bitmap current;
+
+    Bitmap currentBitmap() {
+        return current;
+    }
     /** Read on the decoder thread too: a picture decoded for a Home that left is not copied to GPU memory. */
     private volatile boolean active;
     private volatile boolean closed;

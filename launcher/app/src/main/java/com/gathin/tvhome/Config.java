@@ -49,6 +49,11 @@ final class Config {
     static final String DOCK_OPACITY_KEY = "dock_opacity";
     static final String CLOCK_FORMAT_KEY = "clock_format";
     static final String IDLE_CLOCK_MINUTES_KEY = "home_idle_clock_minutes";
+    static final String CLOCK_STYLE_KEY = "clock_style";
+    static final int CLOCK_STYLE_DEFAULT = 0;
+    static final int CLOCK_STYLE_FLOATING = 1;
+    static final String THEME_PRESET_KEY = "theme_preset";
+    static final String SKY_INTENSITY_KEY = "sky_intensity_override";
     static final String DOCK_BAND_KEY = "dock_band";
     static final String DOCK_GLASS_KEY = "dock_glass";
     static final String ALWAYS_SHOW_NAMES_KEY = "always_show_names";
@@ -74,6 +79,7 @@ final class Config {
     static final String TMDB_API_KEY = "tmdb_api_key";
     static final String FANART_API_KEY = "fanart_api_key";
     static final String TVDB_API_KEY = "tvdb_api_key";
+    static final String SETTINGS_GLASS_BACKDROP_KEY = "settings_glass_backdrop";
     /**
      * Counts the changes made in Launcher settings. Home remembers the count it was built with and rebuilds on
      * resume when it differs, however the settings were left (see MainActivity#onResume).
@@ -83,6 +89,25 @@ final class Config {
     /** True when Launcher settings changed something since Home was built at revision {@code seen}. */
     static boolean settingsChanged(long seen, long current) {
         return seen != current;
+    }
+
+    /** Screensaver style chosen on TV (0=Default, 1=Floating Clock). */
+    static int clockStyle(Context ctx) {
+        int val = ctx.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE)
+                .getInt(CLOCK_STYLE_KEY, CLOCK_STYLE_DEFAULT);
+        return val == CLOCK_STYLE_FLOATING ? CLOCK_STYLE_FLOATING : CLOCK_STYLE_DEFAULT;
+    }
+
+    /** Active built-in theme preset id (defaults to PureBox Padrão). */
+    static String themePreset(Context ctx) {
+        return ctx.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE)
+                .getString(THEME_PRESET_KEY, LauncherTheme.ID_DEFAULT);
+    }
+
+    /** Optional frosted-glass backdrop behind Settings using the current Home cover/wallpaper (off by default). */
+    static boolean settingsGlassBackdrop(Context ctx) {
+        return ctx.getSharedPreferences(SETTINGS_NAME, Context.MODE_PRIVATE)
+                .getBoolean(SETTINGS_GLASS_BACKDROP_KEY, false);
     }
 
     /** Resolves grid density (0=Comfortable, 1=Compact, 2=Dense) with legacy rows_below_dock fallback (0->0, 1..3->1). */
@@ -779,6 +804,9 @@ final class Config {
         appGlow = choices.getBoolean(APP_GLOW_KEY, appGlow);
         libraryButton = choices.getBoolean(LIBRARY_BUTTON_KEY, libraryButton);
         showLibraryPill = choices.getBoolean(SHOW_LIBRARY_PILL_KEY, showLibraryPill);
+        if (choices.contains(SKY_INTENSITY_KEY)) {
+            skyIntensity = Math.max(0, Math.min(100, choices.getInt(SKY_INTENSITY_KEY, skyIntensity)));
+        }
         String wallpaperOrder = json == null ? WallpaperRotation.ORDER_SHUFFLE
                 : string(json, "wallpaper_order", WallpaperRotation.ORDER_SHUFFLE);
         // An unknown order must not silently change how an existing collection rotates.
